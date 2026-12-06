@@ -1,5 +1,0 @@
-# Copie para ".dev.vars" (arquivo ignorado pelo Git) e troque os valores.
-# Usado apenas no desenvolvimento local com "npm run dev:api".
-ADMIN_USER=admin
-ADMIN_PASSWORD=troque-esta-senha-agora
-JWT_SECRET=gere-uma-string-aleatoria-com-mais-de-32-caracteres
