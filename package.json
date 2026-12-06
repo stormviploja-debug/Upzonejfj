@@ -11,7 +11,11 @@
     "preview": "vite preview",
     "db:local": "wrangler d1 execute upzone-db --local --file=schema.sql",
     "db:remote": "wrangler d1 execute upzone-db --remote --file=schema.sql",
-    "deploy": "vite build && wrangler pages deploy dist --project-name=upzone"
+    "deploy": "vite build && wrangler pages deploy dist --project-name=upzone",
+    "db:migrate:local": "wrangler d1 migrations apply upzone-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply upzone-db --remote",
+    "discord:commands": "node scripts/register-discord-commands.js",
+    "deploy:cron": "wrangler deploy --config wrangler.vip-cron.toml"
   },
   "dependencies": {
     "lucide-react": "^0.460.0",

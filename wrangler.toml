@@ -2,8 +2,10 @@ name = "upzone"
 pages_build_output_dir = "dist"
 compatibility_date = "2024-11-01"
 
-# Banco D1 (gratuito). Rode "npx wrangler d1 create upzone-db" e cole o ID abaixo.
+# Banco D1 existente. Preserve este database_id; aplique a migração incremental em migrations/.
 [[d1_databases]]
 binding = "DB"
 database_name = "upzone-db"
 database_id = "0d5585b7-7d8e-47e3-95e8-5b146bd9b02b"
+
+# R2_BUCKET deve ser adicionado como binding nas configurações Pages após criar o bucket.

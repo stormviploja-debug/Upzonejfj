@@ -1,0 +1,10 @@
+name = "upzone-vip-expiration"
+main = "workers/vip-expiration.js"
+compatibility_date = "2026-12-06"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+APP_URL = "https://SEU-DOMINIO.com"
+# Configure CRON_SECRET como Secret com: npx wrangler secret put CRON_SECRET --config wrangler.vip-cron.toml
