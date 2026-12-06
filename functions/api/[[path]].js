@@ -196,6 +196,14 @@ export async function onRequest({ request, env }) {
   }
 
   try {
+    if (path === '/debug-config' && method === 'GET') {
+  return json({
+    admin_user: Boolean(env.ADMIN_USER),
+    admin_password: Boolean(env.ADMIN_PASSWORD),
+    jwt_secret: Boolean(env.JWT_SECRET),
+    database: Boolean(env.DB)
+  });
+    }
     if (path === '/content' && method === 'GET') return await handleContentGet(env);
     if (path === '/track' && method === 'POST') return await handleTrack(env);
 
