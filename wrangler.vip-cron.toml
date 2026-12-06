@@ -6,5 +6,5 @@ compatibility_date = "2026-12-06"
 crons = ["*/15 * * * *"]
 
 [vars]
-APP_URL = "https://SEU-DOMINIO.com"
+APP_URL = "https://upzoneprojetov2.pages.dev/"
 # Configure CRON_SECRET como Secret com: npx wrangler secret put CRON_SECRET --config wrangler.vip-cron.toml
