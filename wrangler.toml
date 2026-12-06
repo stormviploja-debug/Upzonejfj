@@ -1,0 +1,9 @@
+name = "upzone"
+pages_build_output_dir = "dist"
+compatibility_date = "2024-11-01"
+
+# Banco D1 (gratuito). Rode "npx wrangler d1 create upzone-db" e cole o ID abaixo.
+[[d1_databases]]
+binding = "DB"
+database_name = "upzone-db"
+database_id = "COLE-AQUI-O-ID-DO-D1"
