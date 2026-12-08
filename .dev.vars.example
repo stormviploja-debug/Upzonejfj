@@ -1,0 +1,31 @@
+# Copie para ".dev.vars" (ignorado pelo Git). Em produção: Pages → Settings → Variables and Secrets (como Secret).
+
+# --- Proprietário (obrigatório; conta já existente) ---
+ADMIN_USER=admin
+ADMIN_PASSWORD=troque-esta-senha-agora
+JWT_SECRET=gere-uma-string-aleatoria-com-mais-de-32-caracteres
+
+# --- Login do painel por Discord/Google (V2) ---
+# NÃO são segredos. Quem entra como PROPRIETÁRIO sem digitar senha (separe vários por vírgula).
+# Administradores secundários entram por Discord ID / e-mail cadastrados em Painel → Administradores.
+OWNER_DISCORD_IDS=
+OWNER_GOOGLE_EMAILS=
+
+# --- Discord OAuth2 (login e vinculação) ---
+# Redirect a cadastrar no Discord Developer Portal: https://SEU-DOMINIO/api/auth/discord/callback
+DISCORD_CLIENT_ID=
+DISCORD_CLIENT_SECRET=
+# --- Bot do Discord (cargos VIP, notificações, tickets) ---
+DISCORD_BOT_TOKEN=
+DISCORD_GUILD_ID=
+DISCORD_ORDERS_CHANNEL_ID=
+DISCORD_TICKETS_CHANNEL_ID=
+
+# --- Google OAuth ---
+# Redirect a cadastrar no Google Cloud: https://SEU-DOMINIO/api/auth/google/callback
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+# --- E-mail (Resend) ---
+RESEND_API_KEY=
+EMAIL_FROM=UPZONE <no-reply@seu-dominio.com>
