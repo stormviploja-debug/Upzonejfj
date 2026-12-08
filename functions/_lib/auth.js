@@ -1,4 +1,3 @@
-
 import {
   ADMIN_COOKIE, USER_COOKIE, ADMIN_SESSION_SECONDS, USER_REMEMBER_SECONDS, USER_SHORT_SECONDS, HttpError, PERMISSIONS,
   audit, cleanText, cookie, createSession, destroySession, fail, hashPassword, isEmail, json, limitOrThrow,
@@ -100,7 +99,6 @@ export async function requireUser(request, env) {
 export const publicUser = (u) => ({
   id: u.id, name: u.name, email: u.email, avatar_url: u.avatar_url, email_verified: Boolean(u.email_verified),
   discord_linked: Boolean(u.discord_id), discord_username: u.discord_username, google_linked: Boolean(u.google_id), created_at: u.created_at,
-  // Conta criada/acessada pelo Google que ainda não tem senha própria no UPZONE: precisa da etapa obrigatória.
   needs_password: Boolean(u.google_id) && u.has_password !== undefined && !u.has_password,
 });
 
@@ -155,6 +153,7 @@ async function issueEmailToken(env, userId, purpose, seconds) {
   return token;
 }
 
+// ---------- cadastro e confirmação de e-mail ----------
 export async function handleRegister(request, env, secure, origin) {
   const b = await readJson(request);
   await limitOrThrow(env, `register:${ip(request)}`, 5, 3600);
@@ -164,22 +163,110 @@ export async function handleRegister(request, env, secure, origin) {
   if (name.length < 2) throw new HttpError(400, 'Informe seu nome.');
   if (!validPassword(b.password)) throw new HttpError(400, 'A senha deve ter de 8 a 128 caracteres.');
   if (await env.DB.prepare('SELECT 1 FROM users WHERE email = ?').bind(email).first()) throw new HttpError(409, 'Este e-mail já está cadastrado.');
+
   const hash = await hashPassword(b.password);
   const r = await env.DB.prepare('INSERT INTO users (email, password_hash, name, created_at) VALUES (?, ?, ?, ?)').bind(email, hash, name, nowIso()).run();
   const id = r.meta.last_row_id;
+
   let verification = 'enviado';
+
   try {
     const t = await issueEmailToken(env, id, 'verify', 60 * 60 * 24);
     const link = `${origin}/conta/verificar?token=${t}`;
-    await sendEmail(env, { to: email, subject: 'Confirme seu e-mail — UPZONE', html: `<p>Olá, ${esc(name)}!</p><p><a href="${link}">Confirmar e-mail</a></p>` });
+
+    await sendEmail(env, {
+      to: email,
+      subject: 'Bem-vindo à UPZONE — Confirme seu e-mail',
+      html: `
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Confirme seu e-mail — UPZONE</title>
+</head>
+<body style="margin:0;padding:0;background:#08090c;font-family:Arial,Helvetica,sans-serif;color:#ffffff;">
+  <div style="padding:35px 15px;background:#08090c;">
+    <div style="max-width:560px;margin:0 auto;background:#111318;border:1px solid #292c34;border-radius:14px;overflow:hidden;">
+
+      <div style="padding:30px 25px;text-align:center;background:#17191f;border-bottom:1px solid #292c34;">
+        <div style="font-size:28px;font-weight:bold;letter-spacing:7px;color:#ffffff;">
+          UPZONE
+        </div>
+        <div style="margin-top:9px;font-size:10px;letter-spacing:4px;color:#9297a2;">
+          SUA EXPERIÊNCIA COMEÇA AQUI
+        </div>
+      </div>
+
+      <div style="padding:35px 28px;text-align:center;">
+        <h1 style="margin:0 0 12px;font-size:25px;letter-spacing:1px;color:#ffffff;">
+          BEM-VINDO À UPZONE!
+        </h1>
+
+        <p style="margin:0 0 28px;font-size:14px;color:#aeb3bd;">
+          É muito bom ter você com a gente!
+        </p>
+
+        <p style="margin:0 0 16px;text-align:left;font-size:15px;line-height:1.7;color:#eeeeee;">
+          Olá, ${esc(name)}! 👋
+        </p>
+
+        <p style="margin:0 0 15px;text-align:left;font-size:14px;line-height:1.8;color:#b8bdc7;">
+          Sua conta UPZONE foi criada com sucesso. Estamos felizes em ter você fazendo parte da nossa comunidade.
+        </p>
+
+        <p style="margin:0 0 28px;text-align:left;font-size:14px;line-height:1.8;color:#b8bdc7;">
+          Para começar, precisamos confirmar seu endereço de e-mail. Clique no botão abaixo para ativar a confirmação da sua conta.
+        </p>
+
+        <a href="${esc(link)}"
+           style="display:inline-block;padding:16px 30px;background:#eeeeee;color:#08090c;text-decoration:none;font-size:13px;font-weight:bold;letter-spacing:1px;border-radius:7px;">
+          CONFIRMAR MEU E-MAIL
+        </a>
+
+        <p style="margin:28px 0 10px;font-size:12px;line-height:1.7;color:#858b96;">
+          Se o botão não funcionar, copie e cole este link no navegador:
+        </p>
+
+        <p style="margin:0;word-break:break-all;font-size:11px;line-height:1.7;color:#aeb3bd;">
+          ${esc(link)}
+        </p>
+
+        <p style="margin:28px 0 0;font-size:12px;line-height:1.7;color:#858b96;">
+          Se você não criou uma conta na UPZONE, pode ignorar este e-mail.
+        </p>
+      </div>
+
+      <div style="padding:22px 20px;text-align:center;background:#17191f;border-top:1px solid #292c34;">
+        <div style="font-size:13px;font-weight:bold;letter-spacing:3px;color:#d5d8df;">
+          UPZONE
+        </div>
+        <p style="margin:9px 0;font-size:11px;color:#858b96;">
+          Qualidade, confiança e experiência.
+        </p>
+        <p style="margin:0;font-size:10px;color:#626873;">
+          © 2026 UPZONE — Todos os direitos reservados.
+        </p>
+      </div>
+
+    </div>
+  </div>
+</body>
+</html>
+      `
+    });
   } catch (e) {
     verification = e instanceof HttpError && e.status === 503 ? 'indisponivel' : 'falhou';
   }
-  return json({ ok: true, verification }, 201, await loginHeaders(env, id, request, secure, wantsRemember(b)));
+
+  return json(
+    { ok: true, verification },
+    201,
+    await loginHeaders(env, id, request, secure, wantsRemember(b))
+  );
 }
 
-// Etapa obrigatória para contas do Google sem senha: o próprio usuário cria uma senha exclusiva do UPZONE.
-// A senha do Google nunca passa por aqui. Usa o mesmo hashPassword das demais senhas e a mesma conta (sem criar outra).
+// ---------- senha para contas Google ----------
 export async function handleSetPassword(request, env, user) {
   const b = await readJson(request);
   await limitOrThrow(env, `setpass:${user.id}`, 10, 15 * 60);
@@ -189,7 +276,6 @@ export async function handleSetPassword(request, env, user) {
   if (!validPassword(b.password)) throw new HttpError(400, 'A senha deve ter de 8 a 128 caracteres.');
   if (b.password !== b.confirm) throw new HttpError(400, 'As senhas não são iguais.');
   const hash = await hashPassword(b.password);
-  // Só grava se ainda não houver senha (evita sobrescrever em requisições simultâneas).
   const r = await env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ? AND (password_hash IS NULL OR password_hash = '')").bind(hash, user.id).run();
   if (!r.meta.changes) throw new HttpError(409, 'Esta conta já tem uma senha cadastrada.');
   await audit(env, `user:${user.id}`, 'user.password_set', 'user', user.id, { origem: 'google' }, 'ok', ip(request));
@@ -212,6 +298,7 @@ export async function handleLogout(request, env, secure) {
   return json({ ok: true }, 200, { 'Set-Cookie': cookie(USER_COOKIE, '', 0, secure, 'Lax') });
 }
 
+// ---------- validação do e-mail ----------
 export async function handleVerifyEmail(request, env) {
   const { token } = await readJson(request);
   const row = await env.DB.prepare("SELECT * FROM email_tokens WHERE token_hash = ? AND purpose = 'verify'").bind(await sha256(String(token || ''))).first();
@@ -223,6 +310,7 @@ export async function handleVerifyEmail(request, env) {
   return json({ ok: true });
 }
 
+// ---------- redefinição de senha ----------
 export async function handleForgot(request, env, origin) {
   const b = await readJson(request);
   const email = cleanText(b.email, 254).toLowerCase();
