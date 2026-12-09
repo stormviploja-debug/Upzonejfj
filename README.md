@@ -273,3 +273,13 @@ Não há compra automática em fornecedores nem pagamento automático.
 são criados em Painel → Administradores, com permissões individuais conferidas no servidor.
 
 **Testes:** `npm test` (API contra SQLite emulando o D1). **Backup:** ver `docs/BACKUP-E-RECUPERACAO.md`.
+
+## Canal de vendas do Discord (comprovante automático)
+
+Quando uma compra **VIP** é aprovada (e só então), o comprovante azul é enviado como **imagem PNG** para o canal do Discord ligado a um webhook, com uma mensagem de "Nova venda VIP aprovada" e os dados reais do pedido (pedido, cliente, plano, duração, valor).
+
+- **Configurar:** painel → Configurações → *Canal de vendas (Discord)*. Salvar/trocar webhook, **Testar envio** (mensagem marcada como TESTE; não cria venda, comprovante nem VIP), ligar/desligar o envio automático, remover o webhook e **Reenviar** envios que falharam.
+- **Banco:** `migrations/0009_canal_vendas.sql` (só **cria** `sales_channel_config` e `sales_notifications`). Rode `npm run db:backup` e depois `npm run db:migrate:remote`. Sem ela o site segue como antes (sem envio ao Discord).
+- **Segurança:** a URL do webhook fica só no D1 e só é lida no servidor; o painel mostra apenas um sufixo do ID. Ela não aparece em respostas da API, no frontend, na auditoria nem nos logs. Atenção: o `npm run db:backup` exporta o banco inteiro, então **o arquivo de backup contém o webhook**: guarde-o como segredo.
+- **Duplicidade:** cada pedido tem uma linha em `sales_notifications` com "claim" atômico; o mesmo pedido não é enviado duas vezes. Falha do Discord nunca desfaz aprovação nem VIP; o erro fica na tabela e na auditoria (`vendas.discord.enviar`).
+- **Conversão para PNG:** usa `@resvg/resvg-wasm` (2,4 MB de wasm, versão fixa). Cada renderização leva cerca de 2 s de CPU: confirme que o seu plano do Cloudflare Workers permite esse tempo de CPU por requisição (o plano gratuito limita a 10 ms). Se a conversão falhar, o comprovante SVG real é enviado como arquivo e o registro indica `svg`.

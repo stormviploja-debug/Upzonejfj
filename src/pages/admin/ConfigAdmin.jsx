@@ -5,6 +5,7 @@ import { H1 } from '../../components/kit/Admin.jsx';
 import useAsync from '../../lib/useAsync.js';
 import { get, put } from '../../lib/api.js';
 import { refreshPublicSettings } from '../../lib/publicSettings.js';
+import SalesChannelCard from '../../components/admin/SalesChannelCard.jsx';
 
 const FIELDS = [
   ['store_name', 'Nome da loja', 'text'], ['logo_url', 'Logo (link https)', 'text'], ['primary_color', 'Cor principal (#RRGGBB)', 'color'],
@@ -13,7 +14,7 @@ const FIELDS = [
   ['promo_title', 'Banner da loja: título', 'text'], ['promo_text', 'Banner da loja: texto', 'text'], ['promo_coupon', 'Banner da loja: cupom em destaque (código)', 'text'],
   ['email_sender_name', 'Nome do remetente dos e-mails', 'text'], ['notifications_enabled', 'Notificações (sim/não)', 'text'],
 ];
-const INTEG = [['d1', 'Banco D1'], ['r2', 'Armazenamento R2 (comprovantes)'], ['owner_login', 'Login do proprietário'], ['discord_oauth', 'Discord OAuth2'], ['discord_bot', 'Bot do Discord'], ['google_oauth', 'Google OAuth'], ['email_resend', 'E-mail (Resend)']];
+const INTEG = [['d1', 'Banco D1'], ['r2', 'Armazenamento R2 (comprovantes)'], ['owner_login', 'Login do proprietário'], ['discord_oauth', 'Discord OAuth2'], ['discord_bot', 'Bot do Discord'], ['google_oauth', 'Google OAuth'], ['email_brevo', 'E-mail (Brevo)']];
 
 export default function ConfigAdmin() {
   const state = useAsync(() => get('/admin/settings'), []);
@@ -30,6 +31,7 @@ export default function ConfigAdmin() {
         <Async state={integ}>{(d) => (<ul className="grid gap-2 sm:grid-cols-2">{INTEG.map(([k, l]) => <li key={k} className="flex items-center justify-between rounded-md bg-ink-900 px-3 py-2 text-sm">{l}<Badge tone={d[k] ? 'green' : 'amber'}>{d[k] ? 'configurado' : 'faltam credenciais'}</Badge></li>)}</ul>)}</Async>
         <p className="mt-3 text-xs text-silver-400">“Configurado” indica apenas que as variáveis existem no servidor; não prova que o provedor aceitou a chave. Segredos nunca aparecem aqui: são definidos em Cloudflare → Settings → Variables and Secrets.</p>
       </Card>
+      <SalesChannelCard />
       <Card className="flex flex-wrap items-center justify-between gap-3">
         <div><h2 className="text-lg font-bold">Planos VIP e durações</h2><p className="text-sm text-silver-300">Cadastre, edite e remova durações (10, 20, 30, 60 dias ou qualquer outra), com nome, preço, descrição e imagem.</p></div>
         <Link to="/admin/vip" className="tap inline-flex items-center rounded-md bg-brand-600 px-4 py-2.5 text-sm font-semibold text-white shadow-neon hover:bg-brand-500">Gerenciar planos VIP</Link>

@@ -360,3 +360,30 @@ ALTER TABLE shop_products ADD COLUMN deleted_at TEXT;
 ALTER TABLE vip_plans ADD COLUMN image_key TEXT;
 ALTER TABLE vip_plans ADD COLUMN option_label TEXT;
 ALTER TABLE vip_plans ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+
+-- ======== migrations/0009_canal_vendas.sql ========
+CREATE TABLE IF NOT EXISTS sales_channel_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  webhook_url TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  last_test_at TEXT,
+  last_test_ok INTEGER,
+  last_test_error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS sales_notifications (
+  order_id INTEGER PRIMARY KEY,
+  order_code TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('sending', 'sent', 'failed')),
+  attempts INTEGER NOT NULL DEFAULT 1,
+  claimed_at INTEGER NOT NULL,
+  sent_at TEXT,
+  discord_message_id TEXT,
+  format TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales_notifications_updated ON sales_notifications(updated_at);

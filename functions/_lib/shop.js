@@ -1,5 +1,7 @@
 import { HttpError, audit, cleanText, intIn, json, nowIso, randomToken, readJson, slugify, tableCols } from './core.js';
 import { discordNotify, discordSetRole } from './integrations.js';
+import { generateVipReceipt } from './receipt.js';
+import { sendSalesReceipt } from './saleschannel.js';
 
 export const STATUS = {
   aguardando_pagamento: 'Aguardando pagamento',
@@ -264,10 +266,14 @@ export async function transitionOrder(env, actor, ip, code, to, note) {
   }
   let vipResult = null;
   if (to === 'pagamento_aprovado' && o.kind === 'vip') vipResult = await activateVip(env, o, actor);
+  // Comprovante da compra VIP: só depois da aprovação e da ativação. Nunca lança erro (falha fica no log de auditoria) e não altera o retorno.
+  if (to === 'pagamento_aprovado' && o.kind === 'vip') await generateVipReceipt(env, o.id, actor, ip);
   await audit(env, actor, 'pedido.transicao', 'order', code, { from: o.status, to, note: note || null }, 'ok', ip);
   const msg = { pagamento_aprovado: 'Seu pagamento foi aprovado.', recusado: `Pagamento recusado. Motivo: ${note}`, cancelado: `Pedido cancelado. Motivo: ${note}`, produto_adquirido: 'Seu produto foi adquirido.', entregue: 'Seu pedido foi entregue. Veja o que você recebeu em Minha conta → Entregas.' }[to] || `Status atualizado: ${STATUS[to]}.`;
   await notifyUser(env, o.user_id, 'pedido', `Pedido ${code}`, msg);
   await discordLog(env, `📦 Pedido **${code}**: ${STATUS[o.status]} → **${STATUS[to]}**`);
+  // Canal de vendas do Discord: só depois da aprovação efetiva, da ativação do VIP e do comprovante. Nunca lança erro; falha fica registrada e não desfaz nada.
+  if (to === 'pagamento_aprovado' && o.kind === 'vip') await sendSalesReceipt(env, o.id, { actor, ip });
   return { ok: true, status: to, vip: vipResult };
 }
 

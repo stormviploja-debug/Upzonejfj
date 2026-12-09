@@ -1,7 +1,7 @@
 import { makeDB, makeR2 } from './d1-shim.mjs';
 import { onRequest } from '../functions/api/[[path]].js';
 
-const DB = makeDB(['migrations/0001_base.sql', 'migrations/0002_core.sql', 'migrations/0003_admin_oauth_sessoes_loja.sql', 'migrations/0004_tickets_chat.sql', 'migrations/0005_entregas.sql', 'migrations/0006_vip_compra.sql', 'migrations/0007_exclusao_logica.sql', 'migrations/0008_vip_visual.sql']);
+const DB = makeDB(['migrations/0001_base.sql', 'migrations/0002_core.sql', 'migrations/0003_admin_oauth_sessoes_loja.sql', 'migrations/0004_tickets_chat.sql', 'migrations/0005_entregas.sql', 'migrations/0006_vip_compra.sql', 'migrations/0007_exclusao_logica.sql', 'migrations/0008_vip_visual.sql', 'migrations/0009_canal_vendas.sql']);
 const R2 = makeR2();
 const env = { DB, UPLOADS: R2, ADMIN_USER: 'dono', ADMIN_PASSWORD: 'senha-do-dono-123', JWT_SECRET: 'x'.repeat(40) };
 let pass = 0, failN = 0;
@@ -840,6 +840,260 @@ console.log('# conta e gerenciamento: foto, e-mail, bloqueio e exclusão');
   x = await owner.call('GET', '/admin/customers?q=conta.test'); ok(!x.data.customers.some((c) => c.id === u1.id || c.id === u2.id), 'contas excluídas somem da lista de clientes');
   x = await owner.call('PUT', `/admin/customers/${u1.id}`, { status: 'active' }); ok(x.status === 404, 'conta excluída não pode ser reativada');
   const re = await nu('Gerente2', '9.1.1.3'); await owner.call('PUT', `/admin/customers/${re.id}/email`, { email: 'novo.email@conta.test' }); ok((await dbU(re.id)).email === 'novo.email@conta.test', 'e-mail de conta excluída fica livre para novo uso');
+}
+
+console.log('# comprovante VIP automático');
+{
+  const RCP = await import('../functions/_lib/receipt.js');
+  const rKeys = () => [...R2.m.keys()].filter((k) => k.startsWith('receipts/'));
+  const rc = new Client(); rc.ip = '9.9.9.77';
+  let x = await rc.call('POST', '/account/register', { name: 'Cláudia Recibo', email: 'claudia.recibo@teste.com', password: 'senha-forte-1' }); ok(x.status === 201, 'cliente do teste do comprovante criado');
+  x = await owner.call('POST', '/admin/vip/plans', { name: 'VIP Recibo', price_cents: 3000, duration_days: 10 }); const rPlan = x.data.id;
+  await owner.call('POST', '/admin/coupons', { code: 'RECIBO10', kind: 'percent', value: 10 });
+  x = await rc.call('POST', '/vip/buy', { plan_id: rPlan, quantity: 2, coupon: 'RECIBO10', game_id: 'Rc#123' }); const rCode = x.data.order?.code; ok(x.status === 201 && x.data.order.total_cents === 5400, 'pedido VIP com 2 períodos e cupom (total real 54,00)', JSON.stringify(x.data));
+  const rOrder = await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(rCode).first();
+  await DB.prepare("UPDATE orders SET status='aguardando_aprovacao' WHERE code = ?").bind(rCode).run();
+
+  let g = await RCP.generateVipReceipt(env, rOrder.id); ok(!g.ok && !R2.m.has(`receipts/${rCode}.svg`), 'sem aprovação não gera comprovante', JSON.stringify(g));
+  const before = rKeys().length;
+  x = await owner.call('POST', `/admin/orders/${rCode}/status`, { status: 'pagamento_aprovado' }); ok(x.status === 200, 'aprovação do pedido VIP continua funcionando');
+  ok(R2.m.has(`receipts/${rCode}.svg`) && rKeys().length === before + 1, 'comprovante gerado e gravado no R2 depois da aprovação');
+  ok(R2.m.get(`receipts/${rCode}.svg`).o?.httpMetadata?.contentType === 'image/svg+xml', 'comprovante gravado como imagem SVG');
+  const sub = await DB.prepare("SELECT s.status FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'claudia.recibo@teste.com'").first(); ok(sub?.status === 'active', 'VIP ativado normalmente');
+
+  let d = await RCP.loadReceiptData(env, rOrder.id);
+  ok(d.clientName === 'Cláudia Recibo', 'cliente = nome salvo na conta (tabela users)', JSON.stringify(d));
+  ok(d.productName === 'VIP Recibo', 'produto = nome do plano VIP comprado');
+  ok(d.days === 20, 'duração efetiva = 2 períodos × 10 dias (dias realmente somados na ativação)', String(d.days));
+  ok(d.totalCents === 5400, 'valor pago = total real do pedido, já com o desconto do cupom', String(d.totalCents));
+  const svg = R2.m.get(`receipts/${rCode}.svg`).v; ok(typeof svg === 'string' && svg.startsWith('<svg') && svg.includes('data:image/jpeg;base64,') && svg.includes(rCode), 'arquivo gravado é o SVG do comprovante (arte azul + dados do pedido)');
+  ok(RCP.formatBRL(5400) === 'R$ 54,00' && RCP.formatBRL(123456789) === 'R$ 1.234.567,89' && RCP.formatBRL(0) === 'R$ 0,00' && RCP.formatDays(1) === '1 dia' && RCP.formatDays(30) === '30 dias', 'formatação de valor e duração');
+
+  await owner.call('PUT', `/admin/vip/plans/${rPlan}`, { name: 'VIP Recibo', price_cents: 9900, duration_days: 10 });
+  d = await RCP.loadReceiptData(env, rOrder.id); ok(d.totalCents === 5400, 'mudar o preço do plano depois não altera o valor histórico do pedido');
+
+  x = await owner.call('GET', `/admin/orders/${rCode}/receipt`); ok(x.status === 200 && /image\/svg\+xml/.test(x.res.headers.get('Content-Type')) && /private/.test(x.res.headers.get('Cache-Control')), 'administração consulta o comprovante (privado, sem cache público)');
+  x = await anon.call('GET', `/admin/orders/${rCode}/receipt`); ok(x.status === 401, 'comprovante não é público (sem login = 401)');
+  x = await rc.call('GET', `/admin/orders/${rCode}/receipt`); ok(x.status === 401, 'cliente comum não acessa a rota administrativa do comprovante');
+  x = await owner.call('GET', '/admin/orders/UPZ-NAOEXISTE/receipt'); ok(x.status === 404, 'comprovante inexistente = 404');
+  const lg = await DB.prepare("SELECT result FROM audit_logs WHERE action = 'comprovante.gerar' AND entity_id = ?").bind(rCode).first(); ok(lg?.result === 'ok', 'geração registrada no log de auditoria');
+
+  // nome malicioso/enorme nunca vira marcação nem estoura o layout
+  await DB.prepare("UPDATE users SET name = ? WHERE email = 'claudia.recibo@teste.com'").bind('<script>alert(1)</script> 😀 João ' + 'Z'.repeat(300)).run();
+  d = await RCP.loadReceiptData(env, rOrder.id); const svg2 = RCP.buildReceiptSvg(d);
+  ok(!/<script|alert/i.test(svg2) && !svg2.includes('😀') && svg2.startsWith('<svg') && svg2.endsWith('</svg>'), 'nome do cliente vira contorno vetorial: nada é injetado no arquivo');
+  ok(svg2.length < 400_000, 'nome gigante não faz o arquivo crescer sem limite', String(svg2.length));
+
+  // falha no R2 não desfaz aprovação nem ativação
+  await DB.prepare("UPDATE users SET name = 'Cláudia Recibo' WHERE email = 'claudia.recibo@teste.com'").run();
+  x = await rc.call('POST', '/vip/buy', { plan_id: rPlan, game_id: 'Rc#456' }); const rCode2 = x.data.order?.code;
+  await DB.prepare("UPDATE orders SET status='aguardando_aprovacao' WHERE code = ?").bind(rCode2).run();
+  const realR2 = env.UPLOADS; env.UPLOADS = { async put() { throw new Error('R2 fora do ar'); }, async get() { return null; }, async delete() {} };
+  x = await owner.call('POST', `/admin/orders/${rCode2}/status`, { status: 'pagamento_aprovado' });
+  env.UPLOADS = realR2;
+  ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'falha ao gravar o comprovante não desfaz a aprovação', JSON.stringify(x.data));
+  ok((await DB.prepare('SELECT status FROM orders WHERE code = ?').bind(rCode2).first()).status === 'pagamento_aprovado', 'pedido continua aprovado no banco');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(rCode2).first()).n === 1, 'ativação do VIP foi feita mesmo com a falha');
+  const lg2 = await DB.prepare("SELECT result FROM audit_logs WHERE action = 'comprovante.gerar' AND entity_id = ?").bind(rCode2).first(); ok(lg2?.result === 'erro', 'falha registrada no log de auditoria');
+  ok(!R2.m.has(`receipts/${rCode2}.svg`), 'nenhum comprovante pela metade ficou gravado');
+
+  // pedidos que não são VIP não geram comprovante
+  const prod = await DB.prepare("SELECT id, code FROM orders WHERE kind = 'product' LIMIT 1").first();
+  g = await RCP.generateVipReceipt(env, prod.id); ok(!g.ok && !R2.m.has(`receipts/${prod.code}.svg`), 'pedido de produto não gera comprovante VIP');
+}
+
+console.log('# canal de vendas do Discord (envio do comprovante, painel e segurança)');
+{
+  const SC = await import('../functions/_lib/saleschannel.js');
+  const RP = await import('../functions/_lib/receiptpng.js');
+  const resvg = await import('../node_modules/@resvg/resvg-wasm/index.mjs');
+  const fs = await import('node:fs');
+  await resvg.initWasm(fs.readFileSync('node_modules/@resvg/resvg-wasm/index_bg.wasm'));
+  const realRaster = (svg) => new resvg.Resvg(svg, { fitTo: { mode: 'original' } }).render().asPng(); // rasterizador REAL (o mesmo resvg do Workers), só carregado pelo Node
+  RP.setRasterizer(realRaster);
+
+  const TOKEN = 'SeCrEtToKeN_AbCdEf0123456789-xyzXYZ_0123456789abcd';
+  const HOOK = `https://discord.com/api/webhooks/123456789012345678/${TOKEN}`;
+  const HOOK2 = `https://discord.com/api/webhooks/987654321098765432/${TOKEN}Z`;
+  const realFetch = globalThis.fetch;
+  let mode = 'ok', calls = [], seq = 0;
+  globalThis.fetch = async (url, init = {}) => {
+    if (!String(url).includes('discord.com/api/webhooks')) return realFetch(url, init);
+    calls.push({ url: String(url), init });
+    if (mode === 'down') return new Response(JSON.stringify({ message: 'Internal boom' }), { status: 500 });
+    if (mode === 'gone') return new Response(JSON.stringify({ message: 'Unknown Webhook', code: 10015 }), { status: 404 });
+    if (mode === 'throw-url') throw new Error(`fetch failed: ${url}`);
+    if (mode === 'timeout') throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+    if (mode === 'ratelimit-once' && calls.length === 1) return new Response(JSON.stringify({ retry_after: 0.01 }), { status: 429 });
+    return new Response(JSON.stringify({ id: `msg-${++seq}` }), { status: 200 });
+  };
+  const cnt = async (t) => (await DB.prepare(`SELECT COUNT(*) n FROM ${t}`).first()).n;
+  const row = (code) => DB.prepare('SELECT * FROM sales_notifications WHERE order_code = ?').bind(code).first();
+  const payloadOf = (c) => (c.init.body instanceof FormData ? JSON.parse(c.init.body.get('payload_json')) : JSON.parse(c.init.body));
+  const png = (c) => c.init.body.get('files[0]');
+
+  const sc = new Client(); sc.ip = '9.9.9.88';
+  let x = await sc.call('POST', '/account/register', { name: 'Sílvio Vendas', email: 'silvio.vendas@teste.com', password: 'senha-forte-1' }); ok(x.status === 201, 'cliente do teste do canal de vendas criado');
+  x = await owner.call('POST', '/admin/vip/plans', { name: 'VIP Ouro', price_cents: 4000, duration_days: 30 }); const plan = x.data.id;
+  const mkVip = async (qty = 1, status = 'aguardando_aprovacao') => {
+    const b = await sc.call('POST', '/vip/buy', { plan_id: plan, quantity: qty, game_id: 'Sv#' + Math.floor(Math.random() * 9000 + 1000) });
+    await DB.prepare('UPDATE orders SET status = ? WHERE code = ?').bind(status, b.data.order.code).run();
+    return b.data.order.code;
+  };
+  const approve = (code) => owner.call('POST', `/admin/orders/${code}/status`, { status: 'pagamento_aprovado' });
+
+  console.log('  -- permissões e segredo');
+  x = await anon.call('GET', '/admin/sales-channel'); ok(x.status === 401, 'sem login não lê a configuração do canal');
+  x = await sc.call('GET', '/admin/sales-channel'); ok(x.status === 401, 'cliente comum não lê a configuração do canal');
+  x = await sc.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 401, 'cliente comum não altera o canal');
+  x = await sc.call('POST', '/admin/sales-channel/test'); ok(x.status === 401, 'cliente comum não dispara o teste');
+  x = await sc.call('POST', '/admin/sales-channel/resend/UPZ-ABC'); ok(x.status === 401, 'cliente comum não reenvia');
+  x = await semPerm.call('GET', '/admin/sales-channel'); ok(x.status === 403, 'admin sem "configuracoes.gerenciar" não lê (403)');
+  x = await semPerm.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 403, 'admin sem permissão não altera (403)');
+  x = await semPerm.call('POST', '/admin/sales-channel/test'); ok(x.status === 403, 'admin sem permissão não testa (403)');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.status === 200 && x.data.available && x.data.configured === false && x.data.enabled === false, 'estado inicial: integração não configurada', JSON.stringify(x.data));
+
+  console.log('  -- validação do webhook');
+  for (const bad of ['http://discord.com/api/webhooks/123456789012345678/' + TOKEN, 'https://evil.example/api/webhooks/123456789012345678/' + TOKEN, 'https://discord.com.evil.test/api/webhooks/123456789012345678/' + TOKEN, HOOK + '?thread_id=1', 'https://discord.com/api/webhooks/abc/' + TOKEN, 'https://discord.com/api/webhooks/123456789012345678/curto', 'qualquer coisa']) {
+    x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: bad }); ok(x.status === 400, `webhook inválido recusado: ${bad.slice(0, 48)}`);
+  }
+  x = await owner.call('PUT', '/admin/sales-channel', { enabled: true }); ok(x.status === 409, 'não ativa o envio sem webhook configurado');
+  x = await owner.call('PUT', '/admin/sales-channel', {}); ok(x.status === 400, 'salvar sem nada é recusado');
+  ok((await cnt('sales_channel_config')) === 0, 'nada foi gravado pelas tentativas inválidas');
+  x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 409 && calls.length === 0, 'teste sem webhook salvo é recusado e não chama o Discord');
+
+  console.log('  -- sem configuração: aprovação segue igual e nada é enviado');
+  let c0 = await mkVip(); x = await approve(c0);
+  ok(x.status === 200 && x.data.status === 'pagamento_aprovado' && calls.length === 0 && !(await row(c0)), 'aprovação com canal não configurado: funciona, nenhum envio, nenhum registro');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(c0).first()).n === 1, 'VIP ativado normalmente sem o canal');
+
+  console.log('  -- salvar, mascarar e nunca expor');
+  x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 200 && x.data.configured && x.data.enabled, 'webhook salvo: configurado e ativo', JSON.stringify(x.data));
+  const dump = JSON.stringify((await owner.call('GET', '/admin/sales-channel')).data);
+  ok(!dump.includes(TOKEN) && !dump.includes('discord.com/api/webhooks') && !dump.includes('123456789012345678') && /5678/.test(dump), 'resposta do painel traz só um sufixo do ID (sem URL, sem token)', dump);
+  ok(!JSON.stringify(x.data).includes(TOKEN), 'resposta do PUT não devolve o webhook');
+  const leaks = [];
+  for (const [path, who] of [['/settings', anon], ['/content', anon], ['/health', anon], ['/admin/settings', owner], ['/admin/integrations', owner], ['/admin/logs', owner], ['/auth/me', owner]]) {
+    const r2 = await who.call('GET', path); const body = r2.data ? JSON.stringify(r2.data) : ''; if (body.includes(TOKEN) || body.includes('123456789012345678')) leaks.push(path);
+  }
+  ok(leaks.length === 0, 'webhook não aparece em nenhuma rota pública/administrativa de leitura', leaks.join(','));
+  ok((await DB.prepare("SELECT COUNT(*) n FROM app_settings WHERE value LIKE ?").bind(`%${TOKEN}%`).first()).n === 0 && (await DB.prepare("SELECT COUNT(*) n FROM content WHERE value LIKE ?").bind(`%${TOKEN}%`).first()).n === 0, 'webhook não foi parar em app_settings nem em content (só na tabela própria)');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ? OR entity_id LIKE ?").bind(`%${TOKEN}%`, `%${TOKEN}%`).first()).n === 0, 'webhook não aparece no log de auditoria');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action = 'vendas.canal.salvar'").first()).n === 1, 'alteração do canal registrada na auditoria (sem a URL)');
+  const feSrc = fs.readFileSync('src/components/admin/SalesChannelCard.jsx', 'utf8') + fs.readFileSync('src/pages/admin/ConfigAdmin.jsx', 'utf8'); ok(!/discord\.com\/api\/webhooks\/\d/.test(feSrc), 'código do frontend não contém nenhum webhook');
+
+  console.log('  -- teste do webhook (não cria venda, não gera comprovante, não ativa VIP)');
+  const snap = async () => JSON.stringify([await cnt('orders'), await cnt('order_events'), await cnt('vip_subscriptions'), await cnt('vip_renewals'), await cnt('sales_notifications'), [...R2.m.keys()].length, (await DB.prepare('SELECT group_concat(status) s FROM orders').first()).s]);
+  const before = await snap(); calls = [];
+  x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 200 && x.data.ok, 'teste enviado');
+  ok(calls.length === 1 && calls[0].url === `${HOOK}?wait=true` && typeof calls[0].init.body === 'string', 'teste usa o webhook salvo (e só ele), como JSON simples, sem arquivo');
+  const tp = payloadOf(calls[0]); ok(/TESTE/.test(tp.content) && /TESTE/.test(tp.embeds[0].title) && /Não é uma venda/.test(tp.embeds[0].description) && !tp.embeds[0].image && !('attachments' in tp), 'mensagem identificada claramente como TESTE, sem imagem de comprovante');
+  ok((await snap()) === before, 'teste não alterou pedidos, eventos, assinaturas, renovações, controle de envio nem arquivos do R2');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.last_test?.ok === true, 'último teste aparece no painel');
+  mode = 'gone'; x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 502 && /inválido ou removido/.test(x.data.error) && !JSON.stringify(x.data).includes(TOKEN), 'teste com webhook apagado no Discord informa o erro, sem vazar a URL');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.last_test?.ok === false, 'falha do teste fica visível no painel'); mode = 'ok';
+
+  console.log('  -- envio automático após a aprovação');
+  calls = []; const c1 = await mkVip(2); ok(calls.length === 0 && !(await row(c1)), 'pedido pendente não envia nada');
+  const subBefore = await DB.prepare("SELECT s.id, s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first();
+  x = await approve(c1); ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'aprovação concluída');
+  ok(calls.length === 1 && calls[0].url === `${HOOK}?wait=true`, 'um envio ao Discord, feito automaticamente na aprovação', String(calls.length));
+  const p1 = payloadOf(calls[0]), f = Object.fromEntries(p1.embeds[0].fields.map((q) => [q.name, q.value]));
+  ok(/Nova venda VIP aprovada/.test(p1.content) && p1.embeds[0].title === 'Nova venda VIP aprovada', 'mensagem informa nova venda VIP aprovada');
+  ok(f['Pedido'] === c1 && f['Cliente'] === 'Sílvio Vendas' && f['Plano VIP'] === 'VIP Ouro' && f['Duração'] === '60 dias' && f['Valor pago'] === 'R$ 80,00', 'dados vêm do pedido real (código, cliente, plano, duração efetiva, valor)', JSON.stringify(f));
+  ok(JSON.stringify(p1).indexOf('silvio.vendas@teste.com') < 0, 'e-mail do cliente não vai para o canal');
+  ok(JSON.stringify(p1.allowed_mentions) === '{"parse":[]}', 'menções desativadas (nome do cliente não consegue marcar @everyone)');
+  const file = png(calls[0]); const bytes = new Uint8Array(await file.arrayBuffer()); const dv = new DataView(bytes.buffer);
+  ok(file instanceof Blob && file.type === 'image/png' && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47, 'anexo é um PNG de verdade');
+  ok(dv.getUint32(16) === 1378 && dv.getUint32(20) === 704 && bytes.length > 100_000, 'PNG tem as dimensões da arte azul (1378×704) e o conteúdo completo', `${dv.getUint32(16)}x${dv.getUint32(20)} ${bytes.length}B`);
+  ok(p1.embeds[0].image.url === `attachment://comprovante-${c1}.png`, 'a imagem do comprovante aparece dentro da mensagem');
+  const r1 = await row(c1); ok(r1.status === 'sent' && r1.attempts === 1 && r1.format === 'png' && r1.discord_message_id === 'msg-2' && r1.sent_at, 'controle por pedido: enviado, 1 tentativa, ID da mensagem guardado', JSON.stringify(r1));
+  ok(R2.m.has(`receipts/${c1}.png`) && R2.m.has(`receipts/${c1}.svg`), 'PNG guardado ao lado do comprovante SVG original');
+  const subAfter = await DB.prepare("SELECT s.id, s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first();
+  ok(subAfter && subAfter.expires_at !== subBefore.expires_at && (await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(c1).first()).n === 1, 'VIP ativado uma única vez por este pedido');
+
+  console.log('  -- duplicidade e concorrência');
+  const renewBefore = await cnt('vip_renewals'); const expBefore = (await DB.prepare('SELECT expires_at FROM vip_subscriptions WHERE id = ?').bind(subAfter.id).first()).expires_at;
+  calls = []; x = await approve(c1); ok(x.status === 409 && calls.length === 0, 'aprovar de novo o mesmo pedido é recusado e não reenvia');
+  const again = await SC.sendSalesReceipt(env, (await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(c1).first()).id); ok(again.skipped === 'duplicado' && calls.length === 0, 'reprocessar o pedido já enviado não gera segunda mensagem');
+  x = await owner.call('POST', `/admin/sales-channel/resend/${c1}`); ok(x.status === 409 && calls.length === 0, 'reenvio manual de pedido já enviado é bloqueado');
+  ok((await cnt('vip_renewals')) === renewBefore && (await DB.prepare('SELECT expires_at FROM vip_subscriptions WHERE id = ?').bind(subAfter.id).first()).expires_at === expBefore, 'nenhuma tentativa de envio reativou o VIP nem mudou a validade');
+  await owner.call('PUT', '/admin/sales-channel', { enabled: false });
+  const cc = await mkVip(); x = await approve(cc); ok(x.status === 200 && !(await row(cc)), 'preparação da corrida: pedido aprovado com envio desligado');
+  await owner.call('PUT', '/admin/sales-channel', { enabled: true }); calls = [];
+  const ccId = (await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(cc).first()).id;
+  const race = await Promise.all(Array.from({ length: 6 }, () => SC.sendSalesReceipt(env, ccId)));
+  ok(calls.length === 1 && race.filter((q) => q.ok).length === 1 && race.filter((q) => q.skipped === 'duplicado').length === 5, '6 envios simultâneos do mesmo pedido: só 1 vai ao Discord', `${calls.length} ${JSON.stringify(race.map((q) => q.ok || q.skipped))}`);
+  ok((await row(cc)).attempts === 1 && (await DB.prepare('SELECT COUNT(*) n FROM sales_notifications WHERE order_code = ?').bind(cc).first()).n === 1, 'um único registro de controle, 1 tentativa');
+
+  console.log('  -- só pedidos VIP efetivamente aprovados');
+  calls = [];
+  const cPend = await mkVip(1, 'aguardando_pagamento'), cWait = await mkVip(1, 'aguardando_aprovacao'), cRef = await mkVip();
+  x = await owner.call('POST', `/admin/orders/${cRef}/status`, { status: 'recusado', note: 'comprovante inválido' }); ok(x.status === 200, 'pedido recusado');
+  const idOf = async (code) => (await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(code).first()).id;
+  for (const [label, code] of [['aguardando pagamento', cPend], ['aguardando aprovação', cWait], ['recusado', cRef]]) {
+    const q = await SC.sendSalesReceipt(env, await idOf(code), { manual: true }); ok(!q.ok && calls.length === 0 && !(await row(code)), `pedido ${label} nunca é enviado (nem manualmente)`, JSON.stringify(q));
+    x = await owner.call('POST', `/admin/sales-channel/resend/${code}`); ok(x.status === 409 && calls.length === 0, `reenvio manual de pedido ${label} é recusado`);
+  }
+  const prodOrder = await DB.prepare("SELECT id, code FROM orders WHERE kind = 'product' LIMIT 1").first();
+  const qp = await SC.sendSalesReceipt(env, prodOrder.id, { manual: true }); ok(!qp.ok && calls.length === 0, 'pedido de produto (não VIP) não vai para o canal de vendas');
+  const cCanc = await mkVip(); await approve(cCanc); calls = []; await owner.call('POST', `/admin/orders/${cCanc}/status`, { status: 'cancelado', note: 'cancelado depois' });
+  await DB.prepare('DELETE FROM sales_notifications WHERE order_code = ?').bind(cCanc).run();
+  const qc = await SC.sendSalesReceipt(env, await idOf(cCanc), { manual: true }); ok(!qc.ok && calls.length === 0, 'venda aprovada que depois foi cancelada não é (re)enviada');
+  x = await owner.call('POST', '/admin/sales-channel/resend/UPZ-NAOEXISTE'); ok(x.status === 404, 'reenvio de pedido inexistente = 404');
+
+  console.log('  -- Discord indisponível: aprovação e VIP continuam valendo');
+  calls = []; mode = 'down'; const cd = await mkVip(); x = await approve(cd);
+  ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'aprovação concluída mesmo com o Discord fora do ar');
+  ok((await DB.prepare('SELECT status FROM orders WHERE code = ?').bind(cd).first()).status === 'pagamento_aprovado' && (await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(cd).first()).n === 1, 'pedido segue aprovado e o VIP foi ativado');
+  let rd = await row(cd); ok(rd.status === 'failed' && rd.attempts === 1 && /HTTP 500/.test(rd.last_error) && !rd.sent_at, 'falha registrada no controle do pedido', JSON.stringify(rd));
+  let lgE = await DB.prepare("SELECT result, details FROM audit_logs WHERE action = 'vendas.discord.enviar' AND entity_id = ? ORDER BY id DESC").bind(cd).first(); ok(lgE?.result === 'erro' && /HTTP 500/.test(lgE.details), 'falha registrada no log de auditoria');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.recent.some((r) => r.order_code === cd && r.status === 'failed'), 'painel lista o envio que falhou');
+  const renewD = await cnt('vip_renewals'), expD = (await DB.prepare("SELECT s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first()).expires_at;
+  mode = 'ok'; calls = []; x = await owner.call('POST', `/admin/sales-channel/resend/${cd}`); ok(x.status === 200 && x.data.ok && calls.length === 1, 'reenvio manual depois que o Discord volta');
+  rd = await row(cd); ok(rd.status === 'sent' && rd.attempts === 2 && rd.last_error === null, 'registro passa a "enviado" com 2 tentativas');
+  ok((await cnt('vip_renewals')) === renewD && (await DB.prepare("SELECT s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first()).expires_at === expD, 'o reenvio não ativou o VIP de novo nem mudou a validade');
+  ok(R2.m.has(`receipts/${cd}.png`), 'PNG reaproveitado/guardado para as tentativas');
+
+  console.log('  -- erros nunca vazam o webhook');
+  mode = 'throw-url'; calls = []; const ce = await mkVip(); x = await approve(ce);
+  rd = await row(ce); ok(x.status === 200 && rd.status === 'failed' && !rd.last_error.includes(TOKEN) && !rd.last_error.includes('123456789012345678/') && /Falha de rede/.test(rd.last_error), 'erro de rede com a URL dentro da mensagem é limpo antes de gravar', rd.last_error);
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ?").bind(`%${TOKEN}%`).first()).n === 0, 'auditoria continua sem o token');
+  const errs = []; const origErr = console.error; console.error = (...a) => { errs.push(a.join(' ')); }; mode = 'throw-url'; const cf = await mkVip(); await approve(cf); console.error = origErr;
+  ok(!errs.join('\n').includes(TOKEN), 'console/log do Worker também não recebe o token');
+  mode = 'timeout'; const ct = await mkVip(); x = await approve(ct); rd = await row(ct); ok(x.status === 200 && rd.status === 'failed' && /Sem resposta do Discord/.test(rd.last_error) && /confira o canal/.test(rd.last_error), 'timeout: falha registrada com aviso para conferir o canal antes de reenviar');
+  mode = 'ratelimit-once'; calls = []; const cr = await mkVip(); await approve(cr); rd = await row(cr); ok(rd.status === 'sent' && calls.length === 2, 'limite do Discord (429 com espera curta): uma nova tentativa automática e a venda é enviada', `${calls.length} ${rd.status}`);
+  mode = 'ok';
+
+  console.log('  -- falha ao converter para PNG não impede o aviso da venda');
+  RP.setRasterizer(() => { throw new Error('wasm indisponível'); }); calls = [];
+  const cs = await mkVip(); x = await approve(cs); const ps = payloadOf(calls[0]); const fs2 = calls[0].init.body.get('files[0]');
+  ok(x.status === 200 && calls.length === 1 && fs2.type === 'image/svg+xml' && /\.svg$/.test(ps.attachments[0].filename) && !ps.embeds[0].image, 'sem PNG, o comprovante SVG real vai como arquivo (nada é simulado)');
+  rd = await row(cs); ok(rd.status === 'sent' && rd.format === 'svg', 'registro informa que foi enviado em SVG');
+  ok((await DB.prepare("SELECT details FROM audit_logs WHERE action = 'vendas.discord.enviar' AND entity_id = ? AND result = 'ok'").bind(cs).first())?.details.includes('PNG indispon'), 'aviso da conversão que falhou fica na auditoria');
+  RP.setRasterizer(realRaster);
+
+  console.log('  -- desativar, trocar e remover');
+  x = await owner.call('PUT', '/admin/sales-channel', { enabled: false }); ok(x.status === 200 && x.data.configured && !x.data.enabled, 'envio automático desativado (webhook continua salvo)');
+  calls = []; const cx = await mkVip(); x = await approve(cx); ok(x.status === 200 && calls.length === 0 && !(await row(cx)), 'desativado: aprovação funciona e nada é enviado');
+  x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 200 && calls.length === 1, 'teste continua disponível com o envio desativado');
+  calls = []; x = await owner.call('POST', `/admin/sales-channel/resend/${cx}`); ok(x.status === 200 && calls.length === 1 && (await row(cx)).status === 'sent', 'reenvio manual funciona mesmo com o automático desligado (ação explícita do administrador)');
+  x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: HOOK2, enabled: true }); ok(x.status === 200 && x.data.enabled && x.data.last_test === null, 'webhook trocado: novo canal, último teste zerado');
+  calls = []; const cy = await mkVip(); await approve(cy); ok(calls.length === 1 && calls[0].url === `${HOOK2}?wait=true`, 'novas vendas vão para o novo canal');
+  x = await owner.call('DELETE', '/admin/sales-channel'); ok(x.status === 200 && !x.data.configured && !x.data.enabled, 'webhook removido: integração volta a "não configurada"');
+  ok((await DB.prepare('SELECT webhook_url FROM sales_channel_config WHERE id = 1').first()).webhook_url === null, 'URL apagada do banco');
+  calls = []; const cz = await mkVip(); x = await approve(cz); ok(x.status === 200 && calls.length === 0, 'sem webhook: aprovação normal, sem envio');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ? OR details LIKE ?").bind(`%${TOKEN}%`, '%987654321098765432%').first()).n === 0, 'nenhum registro de auditoria contém webhook (ID ou token)');
+
+  console.log('  -- banco sem a migração 0009');
+  DB.raw.exec('ALTER TABLE sales_channel_config RENAME TO sales_channel_config_off; ALTER TABLE sales_notifications RENAME TO sales_notifications_off;');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.status === 200 && x.data.available === false && /0009/.test(x.data.hint), 'painel avisa que falta aplicar a migração 0009');
+  x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 503 && /0009/.test(x.data.error), 'salvar sem a migração informa o que fazer');
+  calls = []; const cm = await mkVip(); x = await approve(cm); ok(x.status === 200 && x.data.status === 'pagamento_aprovado' && calls.length === 0, 'aprovação e VIP seguem funcionando sem a migração');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(cm).first()).n === 1, 'VIP ativado mesmo sem a migração');
+  DB.raw.exec('ALTER TABLE sales_channel_config_off RENAME TO sales_channel_config; ALTER TABLE sales_notifications_off RENAME TO sales_notifications;');
+
+  globalThis.fetch = realFetch; RP.setRasterizer(null);
 }
 
 console.log(`\nResultado: ${pass} passaram, ${failN} falharam`);
