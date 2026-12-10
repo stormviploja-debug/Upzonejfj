@@ -177,6 +177,7 @@ export async function onRequest(context) {
       // Conta do Google sem senha própria: nada além da etapa de senha (e do logout, que é público) até ela ser definida.
       if (user.google_id && !user.has_password) return json({ error: 'Defina sua senha para continuar.', needs_password: true }, 403);
       if (path === '/account/overview' && method === 'GET') return await X.accountOverview(env, user);
+      if (path === '/account/vip/renewals' && method === 'GET') return await X.listMyVipRenewals(env, user);
       if (path === '/account/session/remember' && method === 'POST') return await A.handleSetRemember(request, env, secure, user);
       if (path === '/account/avatar' && method === 'POST') return await V.uploadAvatar(request, env, user);
       if (path === '/account/avatar' && method === 'DELETE') return await V.removeAvatar(env, user);
@@ -224,6 +225,8 @@ export async function onRequest(context) {
       if ((m = id(/^\/admin\/products\/(\d+)$/)) && method === 'PUT') { const a = await need('produtos.gerenciar'); return await M.adminSaveProduct(request, env, a, ip, num(m[1])); }
       if ((m = id(/^\/admin\/products\/(\d+)$/)) && method === 'DELETE') { const a = await need('produtos.gerenciar'); return await M.adminDeleteProduct(env, a, ip, num(m[1])); }
       if (path === '/admin/categories' && method === 'POST') { const a = await need('produtos.gerenciar'); return await M.adminSaveCategory(request, env, a, ip); }
+      if ((m = id(/^\/admin\/categories\/(\d+)$/)) && method === 'PUT') { const a = await need('produtos.gerenciar'); return await M.adminUpdateCategory(request, env, a, ip, num(m[1])); }
+      if ((m = id(/^\/admin\/categories\/(\d+)$/)) && method === 'DELETE') { const a = await need('produtos.gerenciar'); return await M.adminDeleteCategory(env, a, ip, num(m[1])); }
       if ((m = id(/^\/admin\/stock\/(\d+)$/)) && method === 'POST') { const a = await need('estoque.gerenciar'); return await M.adminStockMove(request, env, a, ip, num(m[1])); }
       if (path === '/admin/stock/history' && method === 'GET') { await need('estoque.gerenciar'); return await M.adminStockHistory(env, url, null); }
 
@@ -255,6 +258,7 @@ export async function onRequest(context) {
       if (path === '/admin/vip/group' && method === 'PUT') { const a = await need('vips.gerenciar'); return await M.adminSaveVipGroup(request, env, a, ip); }
       if (path === '/admin/vip/image' && method === 'POST') { const a = await need('vips.gerenciar'); return await VM.adminUploadVipImage(request, env, a, ip); }
       if (path === '/admin/vip/image' && method === 'DELETE') { const a = await need('vips.gerenciar'); return await VM.adminRemoveVipImage(env, a, ip); }
+      if (path === '/admin/vip/logs' && method === 'DELETE') { const a = await need('vips.gerenciar'); return await M.adminClearVipLogs(env, a, ip); }
       if (path === '/admin/vip/expire' && method === 'POST') { const a = await need('vips.gerenciar'); return await M.adminVipExpireNow(env, a, ip); }
 
       if (path === '/admin/tickets' && method === 'GET') { await need('tickets.gerenciar'); return await X.adminTickets(env, url); }

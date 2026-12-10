@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Crown, Lock, Ticket } from 'lucide-react';
+import { ArrowRight, Check, Crown, History, Lock, ShieldOff, Ticket } from 'lucide-react';
 import { Async, Badge, Btn, Card, Label, Msg, inputCls, statusTone, useAction } from '../../components/kit/Kit.jsx';
 import UserAvatar from '../../components/ui/UserAvatar.jsx';
 import { useCustomer } from '../../context/CustomerContext.jsx';
@@ -185,10 +185,26 @@ export default function Perfil() {
               <p className="mt-1 text-sm text-silver-300">{day(d.vip.starts_at)} até {day(d.vip.expires_at)}</p>
             </div>
           )}
-          {d.renewals.length > 0 && (
+          {!d.vip?.active && (
+            <div role="status" className="rounded-xl border border-red-400/30 bg-gradient-to-br from-red-950/50 to-ink-800/40 p-4">
+              <p className="flex items-center gap-2 font-display font-bold text-red-200"><ShieldOff className="h-5 w-5 shrink-0" aria-hidden="true" />Você não possui nenhum VIP ativo</p>
+              <p className="mt-1 text-sm text-silver-300">
+                {!d.vip ? 'Você ainda não tem um plano VIP na sua conta.'
+                  : d.vip.status === 'cancelled' ? `Seu VIP ${d.vip.plan} foi cancelado e seus benefícios VIP não estão mais disponíveis.`
+                    : `Seu VIP ${d.vip.plan} venceu em ${day(d.vip.expires_at)} e seus benefícios VIP não estão mais disponíveis.`}
+              </p>
+              <Link to="/vip" className={`${linkCls} mt-3`}>Ver planos VIP</Link>
+            </div>
+          )}
+          {(d.renewals.length > 0 || d.vip) && (
             <div>
-              <h3 className="mb-2 text-sm font-semibold text-silver-200">Histórico de renovações</h3>
-              <ul className="space-y-1 text-sm text-silver-300">{d.renewals.map((r, i) => <li key={i}>{day(r.created_at)} — +{r.days_added} dias, válido até {day(r.new_expires_at)}</li>)}</ul>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-silver-200">Histórico de renovações</h3>
+                <Link to="/conta/vip/historico" className="tap inline-flex items-center gap-1.5 rounded-full border border-brand-400/40 bg-brand-500/10 px-3.5 py-1.5 text-xs font-bold text-brand-200 transition hover:border-brand-300 hover:bg-brand-500/20"><History className="h-3.5 w-3.5" aria-hidden="true" />Ver histórico completo<ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>
+              </div>
+              {d.renewals.length > 0
+                ? <ul className="space-y-1 text-sm text-silver-300">{d.renewals.slice(0, 5).map((r, i) => <li key={i}>{day(r.created_at)} — +{r.days_added} dias, válido até {day(r.new_expires_at)}</li>)}{d.renewals.length > 5 && <li className="text-xs text-silver-400">+ {d.renewals.length - 5} renovação(ões) no histórico completo</li>}</ul>
+                : <p className="text-sm text-silver-400">Nenhuma renovação registrada ainda.</p>}
             </div>
           )}
           {d.purchased.length > 0 && (

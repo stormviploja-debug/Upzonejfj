@@ -12,7 +12,7 @@ export function DeleteBtn({ onClick, label = 'Excluir', disabled }) {
 }
 
 // Janela de confirmação para ações destrutivas. Fica aberta até a ação terminar; se falhar, mostra o erro e permite tentar de novo.
-export default function ConfirmDialog({ open, title, children, confirmLabel = 'Excluir', busy = false, error = '', onConfirm, onCancel }) {
+export default function ConfirmDialog({ open, title, children, confirmLabel = 'Excluir', busyLabel = 'Excluindo...', busy = false, error = '', onConfirm, onCancel }) {
   const cancelRef = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
@@ -38,7 +38,7 @@ export default function ConfirmDialog({ open, title, children, confirmLabel = 'E
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <button ref={cancelRef} type="button" disabled={busy} onClick={onCancel} className="tap inline-flex items-center justify-center rounded-md border border-silver-400/30 px-4 py-2.5 text-sm font-semibold text-silver-100 transition hover:border-brand-400 hover:bg-brand-500/10 disabled:opacity-50">Cancelar</button>
           <button type="button" disabled={busy} onClick={onConfirm} className="tap inline-flex items-center justify-center gap-2 rounded-md bg-red-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-60">
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}{busy ? 'Excluindo...' : confirmLabel}
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <Trash2 className="h-4 w-4" aria-hidden="true" />}{busy ? busyLabel : confirmLabel}
           </button>
         </div>
       </div>

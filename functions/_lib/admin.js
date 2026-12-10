@@ -167,7 +167,8 @@ export async function adminProducts(env, url) {
   if (q) conds.push('p.name LIKE ?');
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const { results } = await env.DB.prepare(`SELECT p.*, c.name AS category FROM shop_products p LEFT JOIN categories c ON c.id = p.category_id ${where} ORDER BY p.id DESC LIMIT ? OFFSET ?`).bind(...(q ? [like(q)] : []), size, offset).all();
-  const cats = await env.DB.prepare('SELECT * FROM categories ORDER BY name').all();
+  const live = (await tableCols(env, 'shop_products')).has('deleted_at') ? ' AND p.deleted_at IS NULL' : ''; // 0007: excluídos não contam
+  const cats = await env.DB.prepare(`SELECT c.*, (SELECT COUNT(*) FROM shop_products p WHERE p.category_id = c.id${live}) AS product_count FROM categories c ORDER BY c.name`).all();
   return json({ products: (results || []).map((r) => ({ ...r, low_stock: r.stock_available <= r.low_stock_threshold })), categories: cats.results || [], page: p, size });
 }
 export async function adminSaveProduct(request, env, admin, ip, id) {
@@ -226,6 +227,40 @@ export async function adminSaveCategory(request, env, admin, ip) {
     if (/UNIQUE/i.test(e.message)) throw new HttpError(409, 'Categoria já existe.');
     throw e;
   }
+}
+export async function adminUpdateCategory(request, env, admin, ip, id) {
+  const b = await readJson(request);
+  const cur = await env.DB.prepare('SELECT id, name, slug, active FROM categories WHERE id = ?').bind(id).first();
+  if (!cur) throw new HttpError(404, 'Categoria não encontrada.');
+  const name = b.name === undefined ? cur.name : cleanText(b.name, 60);
+  if (name.length < 2) throw new HttpError(400, 'Informe o nome da categoria.');
+  const active = b.active === undefined ? cur.active : (b.active === false || b.active === 0 ? 0 : 1);
+  let slug = cur.slug;
+  if (name !== cur.name) {
+    slug = slugify(name);
+    const clash = await env.DB.prepare('SELECT 1 FROM categories WHERE (slug = ? OR name = ?) AND id <> ?').bind(slug, name, id).first();
+    if (clash) throw new HttpError(409, 'Já existe uma categoria com esse nome.');
+  }
+  try {
+    await env.DB.prepare('UPDATE categories SET name = ?, slug = ?, active = ? WHERE id = ?').bind(name, slug, active, id).run();
+  } catch (e) {
+    if (/UNIQUE/i.test(e.message)) throw new HttpError(409, 'Já existe uma categoria com esse nome.');
+    throw e;
+  }
+  await audit(env, actorLabel(admin), 'categoria.editar', 'category', id, { de: cur.name, para: name, ativa: Boolean(active) }, 'ok', ip);
+  return json({ ok: true });
+}
+// Remove só a categoria: os produtos continuam na loja (viram "Sem categoria"), com estoque e histórico intactos.
+export async function adminDeleteCategory(env, admin, ip, id) {
+  const cur = await env.DB.prepare('SELECT id, name FROM categories WHERE id = ?').bind(id).first();
+  if (!cur) throw new HttpError(404, 'Categoria não encontrada (talvez já tenha sido removida).');
+  const used = (await env.DB.prepare('SELECT COUNT(*) AS n FROM shop_products WHERE category_id = ?').bind(id).first()).n;
+  await env.DB.batch([
+    env.DB.prepare('UPDATE shop_products SET category_id = NULL WHERE category_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(id),
+  ]);
+  await audit(env, actorLabel(admin), 'categoria.excluir', 'category', id, { name: cur.name, produtos_sem_categoria: used }, 'ok', ip);
+  return json({ ok: true, deleted: true, products_uncategorized: used });
 }
 // Movimentação manual: entrada, saída ou ajuste (valor absoluto). Nunca deixa o estoque negativo.
 export async function adminStockMove(request, env, admin, ip, productId) {
@@ -358,11 +393,15 @@ async function removeOrArchive(env, table, id, referenced, cleanupStmts) {
 }
 
 // ---------- VIP ----------
+const VIP_LOGS_MARK = 'vip_logs_cleared_before_id'; // linha de app_settings (não pública); nenhuma tabela nova
 export async function adminVip(env) {
   const hideDeleted = (await tableCols(env, 'vip_plans')).has('deleted_at') ? ' WHERE deleted_at IS NULL' : ''; // 0007
   const plans = await env.DB.prepare(`SELECT * FROM vip_plans${hideDeleted} ORDER BY id`).all();
   const subs = await env.DB.prepare('SELECT s.*, u.name, u.email, p.name AS plan FROM vip_subscriptions s JOIN users u ON u.id = s.user_id JOIN vip_plans p ON p.id = s.plan_id ORDER BY s.id DESC LIMIT 200').all();
-  const ren = await env.DB.prepare('SELECT * FROM vip_renewals ORDER BY id DESC LIMIT 200').all();
+  // Logs de assinatura (renovações) com cliente, plano e pedido. "Limpar logs" só esconde o que veio antes da marca abaixo.
+  const cleared = await env.DB.prepare("SELECT value FROM app_settings WHERE key = ?").bind(VIP_LOGS_MARK).first();
+  const mark = Number(cleared?.value) || 0;
+  const ren = await env.DB.prepare('SELECT r.*, u.name AS customer_name, u.email AS customer_email, p.name AS plan, o.code AS order_code, o.total_cents FROM vip_renewals r LEFT JOIN vip_subscriptions s ON s.id = r.subscription_id LEFT JOIN users u ON u.id = s.user_id LEFT JOIN vip_plans p ON p.id = s.plan_id LEFT JOIN orders o ON o.id = r.order_id WHERE r.id > ? ORDER BY r.id DESC LIMIT 200').bind(mark).all();
   const visual = (await tableCols(env, 'vip_plans')).has('image_key'); // 0008
   return json({ visual, plans: (plans.results || []).map(({ image_key, ...p }) => ({ ...p, benefits: JSON.parse(p.benefits || '[]'), image_url: image_key ? `/api/${image_key}` : null })), subscriptions: subs.results || [], renewals: ren.results || [] });
 }
@@ -428,6 +467,15 @@ export async function adminVipCancel(env, admin, ip, id) {
   await notifyUser(env, s.user_id, 'vip', 'VIP cancelado', 'Seu VIP foi cancelado pela administração.');
   await audit(env, actorLabel(admin), 'vip.cancelar', 'vip_subscription', id, role, 'ok', ip);
   return json({ ok: true, role });
+}
+// "Limpar logs de assinatura": esvazia a lista do painel. Assinaturas, pedidos, financeiro e o histórico que o próprio cliente vê não são apagados.
+export async function adminClearVipLogs(env, admin, ip) {
+  const row = await env.DB.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM vip_renewals').first();
+  const before = Number((await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind(VIP_LOGS_MARK).first())?.value) || 0;
+  const hidden = (await env.DB.prepare('SELECT COUNT(*) AS n FROM vip_renewals WHERE id > ? AND id <= ?').bind(before, row.max_id).first()).n;
+  await env.DB.prepare('INSERT INTO app_settings (key, value, is_public, updated_at) VALUES (?, ?, 0, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').bind(VIP_LOGS_MARK, String(row.max_id), nowIso()).run();
+  await audit(env, actorLabel(admin), 'vip.limpar_logs', 'vip_renewal', null, { registros_ocultados: hidden }, 'ok', ip);
+  return json({ ok: true, cleared: hidden });
 }
 export async function adminVipExpireNow(env, admin, ip) {
   const n = await expireVips(env);

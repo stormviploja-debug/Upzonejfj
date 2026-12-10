@@ -38,6 +38,13 @@ export async function markAllRead(env, user) {
 }
 
 // ---------- área do cliente ----------
+// Histórico completo de renovações do VIP (página própria): plano, pedido, valor, dias somados e validade antes/depois.
+export async function listMyVipRenewals(env, user) {
+  const now = nowIso();
+  const sub = await env.DB.prepare("SELECT s.id, s.starts_at, s.expires_at, s.status, p.name AS plan FROM vip_subscriptions s JOIN vip_plans p ON p.id = s.plan_id WHERE s.user_id = ? ORDER BY s.id DESC LIMIT 1").bind(user.id).first();
+  const { results } = await env.DB.prepare('SELECT r.id, r.days_added, r.previous_expires_at, r.new_expires_at, r.created_at, p.name AS plan, o.code AS order_code, o.total_cents FROM vip_renewals r JOIN vip_subscriptions s ON s.id = r.subscription_id LEFT JOIN vip_plans p ON p.id = s.plan_id LEFT JOIN orders o ON o.id = r.order_id AND o.user_id = s.user_id WHERE s.user_id = ? ORDER BY r.id DESC LIMIT 200').bind(user.id).all();
+  return json({ vip: sub ? { ...sub, active: sub.status === 'active' && sub.expires_at > now } : null, renewals: results || [] });
+}
 export async function accountOverview(env, user) {
   const vip = await env.DB.prepare("SELECT s.id, s.starts_at, s.expires_at, s.status, p.name AS plan FROM vip_subscriptions s JOIN vip_plans p ON p.id = s.plan_id WHERE s.user_id = ? ORDER BY s.id DESC LIMIT 1").bind(user.id).first();
   const renewals = await env.DB.prepare('SELECT r.days_added, r.previous_expires_at, r.new_expires_at, r.created_at FROM vip_renewals r JOIN vip_subscriptions s ON s.id = r.subscription_id WHERE s.user_id = ? ORDER BY r.id DESC LIMIT 50').bind(user.id).all();

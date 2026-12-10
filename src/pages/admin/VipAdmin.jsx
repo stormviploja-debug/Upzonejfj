@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Crown, ImagePlus, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, Crown, Eraser, ImagePlus, Plus, ScrollText, Trash2 } from 'lucide-react';
 import { Async, Badge, Btn, Card, Label, Msg, inputCls, statusTone, useAction } from '../../components/kit/Kit.jsx';
 import { H1, TableWrap, Td, Th } from '../../components/kit/Admin.jsx';
 import ConfirmDialog, { DeleteBtn } from '../../components/kit/ConfirmDialog.jsx';
@@ -7,7 +7,7 @@ import useAsync from '../../lib/useAsync.js';
 import { del, get, post, put, request } from '../../lib/api.js';
 import { groupPlans } from '../../lib/vipGroups.js';
 import { durLabel, optName } from '../../components/shop/VipCheckout.jsx';
-import { dt, day, fromCents, toCents } from '../../lib/money.js';
+import { brl, dt, day, fromCents, toCents } from '../../lib/money.js';
 
 const empty = { id: null, name: '', description: '', price: '', duration_days: '30', benefits: '', discord_role_id: '', active: true, requires_game_id: true };
 
@@ -50,6 +50,14 @@ export default function VipAdmin() {
   const a = useAction();
   const [rm, setRm] = useState(null); // duração aguardando confirmação de exclusão
   const rmAct = useAction();
+  const [clearOpen, setClearOpen] = useState(false); // janela de confirmação de "Limpar logs de assinatura"
+  const clearAct = useAction();
+  const confirmClear = async () => {
+    const r = await clearAct.run(() => del('/admin/vip/logs'));
+    if (!r) return; // o erro aparece dentro da janela; ela continua aberta
+    a.setMsg({ ok: true, msg: r.cleared ? `Logs de assinatura limpos (${r.cleared} registro(s) removido(s) da lista).` : 'Não havia logs de assinatura para limpar.' });
+    setClearOpen(false); state.reload();
+  };
   const setg = (k) => (e) => setG({ ...g, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const seto = (k) => (e) => setO({ ...o, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const common = (src) => ({ name: src.name, description: src.description || '', benefits: src.benefits || [], discord_role_id: src.discord_role_id || '', requires_game_id: src.requires_game_id !== 0 && src.requires_game_id !== false });
@@ -151,10 +159,55 @@ export default function VipAdmin() {
         <h2 className="text-lg font-bold">Assinaturas</h2>
         <TableWrap><thead><tr><Th>Cliente</Th><Th>Plano</Th><Th>Início</Th><Th>Vencimento</Th><Th>Cargo sincronizado</Th><Th>Status</Th><Th /></tr></thead>
           <tbody className="divide-y divide-silver-400/10">{d.subscriptions.map((s) => <tr key={s.id}><Td>{s.name}<br /><span className="text-xs text-silver-400">{s.email}</span></Td><Td>{s.plan}</Td><Td>{day(s.starts_at)}</Td><Td>{day(s.expires_at)}</Td><Td>{s.role_synced ? 'Sim' : 'Não'}</Td><Td><Badge tone={statusTone(s.status)}>{s.status}</Badge></Td><Td>{s.status === 'active' && <Btn variant="danger" onClick={() => cancel(s)}>Cancelar</Btn>}</Td></tr>)}</tbody></TableWrap>
-        <h2 className="text-lg font-bold">Histórico de renovações</h2>
-        <TableWrap><thead><tr><Th>Data</Th><Th>Assinatura</Th><Th>Dias</Th><Th>Vencimento anterior</Th><Th>Novo vencimento</Th></tr></thead>
-          <tbody className="divide-y divide-silver-400/10">{d.renewals.map((r) => <tr key={r.id}><Td>{dt(r.created_at)}</Td><Td>#{r.subscription_id}</Td><Td>+{r.days_added}</Td><Td>{day(r.previous_expires_at) || '—'}</Td><Td>{day(r.new_expires_at)}</Td></tr>)}</tbody></TableWrap>
+        <section aria-label="Logs de assinatura" className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand-500/15 text-brand-300"><ScrollText className="h-5 w-5" aria-hidden="true" /></span>
+              <div>
+                <h2 className="text-lg font-bold">Logs de assinatura</h2>
+                <p className="text-sm text-silver-400">{d.renewals.length > 0 ? `${d.renewals.length} registro(s) de ativação e renovação, do mais recente ao mais antigo.` : 'Ativações e renovações de VIP aparecem aqui.'}</p>
+              </div>
+            </div>
+            <button type="button" onClick={() => { clearAct.setMsg(null); setClearOpen(true); }} disabled={d.renewals.length === 0}
+              className="tap inline-flex items-center justify-center gap-1.5 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-sm font-semibold text-red-300 transition hover:border-red-400 hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-40">
+              <Eraser className="h-4 w-4" aria-hidden="true" />Limpar logs
+            </button>
+          </div>
+          {d.renewals.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-brand-400/25 p-8 text-center text-sm text-silver-300">Nenhum log de assinatura para mostrar.</div>
+          ) : (
+            <ul className="grid gap-3 lg:grid-cols-2">{d.renewals.map((r) => (
+              <li key={r.id} className="panel overflow-hidden p-0 transition hover:border-brand-400/40">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-400/15 bg-gradient-to-r from-brand-900/60 to-ink-800/40 px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-display text-base font-bold text-white">{r.customer_name || 'Cliente removido'}</p>
+                    {r.customer_email && <p className="truncate text-xs text-silver-400">{r.customer_email}</p>}
+                  </div>
+                  <div className="flex items-center gap-2"><Badge tone="green">+{r.days_added} {Number(r.days_added) === 1 ? 'dia' : 'dias'}</Badge><Badge tone={r.previous_expires_at ? 'blue' : 'amber'}>{r.previous_expires_at ? 'Renovação' : 'Ativação'}</Badge></div>
+                </div>
+                <div className="space-y-3 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-silver-100"><Crown className="h-4 w-4 text-brand-300" aria-hidden="true" />VIP {r.plan || '—'}</span>
+                    <span className="text-xs text-silver-400">Assinatura #{r.subscription_id}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="rounded-lg bg-ink-900/70 px-3 py-1.5 text-silver-300">{r.previous_expires_at ? day(r.previous_expires_at) : 'Início'}</span>
+                    <ArrowRight className="h-4 w-4 text-brand-300" aria-hidden="true" />
+                    <span className="rounded-lg border border-brand-400/30 bg-brand-500/10 px-3 py-1.5 font-semibold text-white">{day(r.new_expires_at)}</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-silver-400/10 px-4 py-2 text-xs text-silver-400">
+                  <time dateTime={r.created_at}>{dt(r.created_at)}</time>
+                  <span className="flex flex-wrap items-center gap-x-3">{r.total_cents > 0 && <span className="font-semibold text-silver-200">{brl(r.total_cents)}</span>}{r.order_code && <span className="font-semibold text-brand-300">Pedido {r.order_code}</span>}</span>
+                </div>
+              </li>))}</ul>
+          )}
+        </section>
       </>); }}</Async>
+      <ConfirmDialog open={clearOpen} title="Limpar os logs de assinatura?" confirmLabel="Limpar logs" busyLabel="Limpando..." busy={clearAct.busy} error={clearAct.msg && !clearAct.msg.ok ? clearAct.msg.msg : ''} onCancel={() => setClearOpen(false)} onConfirm={confirmClear}>
+        <p>A lista de <b className="text-white">logs de assinatura</b> do painel será esvaziada. Só novos registros aparecerão a partir de agora.</p>
+        <p>Assinaturas, VIPs ativos, validades, pedidos, financeiro e o histórico de renovações que cada cliente vê no perfil <b className="text-white">não são alterados</b>. O registro da limpeza fica nos logs de auditoria.</p>
+      </ConfirmDialog>
       <ConfirmDialog open={Boolean(rm)} title="Excluir esta duração do VIP?" busy={rmAct.busy} error={rmAct.msg && !rmAct.msg.ok ? rmAct.msg.msg : ''} onCancel={() => setRm(null)} onConfirm={confirmRemove}>
         <p>A duração <b className="text-white">{rm ? optName(rm) : ''}</b> ({rm?.duration_days} dias) do VIP <b className="text-white">{rm?.name}</b> deixará de aparecer na loja e não poderá mais ser comprado.</p>
         <p>Pedidos, compras e assinaturas já feitos com esta duração <b className="text-white">não são apagados</b>: o histórico financeiro e dos clientes continua intacto.</p>

@@ -22,6 +22,7 @@ import AccountLayout from './pages/account/AccountLayout.jsx';
 import Perfil from './pages/account/Perfil.jsx';
 import { PedidosLista, PedidoDetalhe } from './pages/account/Pedidos.jsx';
 import Entregas from './pages/account/Entregas.jsx';
+import VipHistorico from './pages/account/VipHistorico.jsx';
 import Notificacoes from './pages/account/Notificacoes.jsx';
 import { TicketsLista, TicketDetalhe } from './pages/account/Tickets.jsx';
 
@@ -74,6 +75,7 @@ export default function App() {
             <Route path="pedidos" element={<PedidosLista />} />
             <Route path="pedidos/:code" element={<PedidoDetalhe />} />
             <Route path="entregas" element={<Entregas />} />
+            <Route path="vip/historico" element={<VipHistorico />} />
             <Route path="notificacoes" element={<Notificacoes />} />
             <Route path="tickets" element={<TicketsLista />} />
             <Route path="tickets/:code" element={<TicketDetalhe />} />

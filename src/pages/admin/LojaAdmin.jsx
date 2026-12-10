@@ -21,6 +21,22 @@ export default function LojaAdmin() {
   const [rm, setRm] = useState(null); // produto aguardando confirmação de exclusão
   const rmAct = useAction();
   const reloadAll = () => { state.reload(); hist.reload(); };
+  const [catEdit, setCatEdit] = useState(null); // categoria em edição: { id, name, active }
+  const [catRm, setCatRm] = useState(null); // categoria aguardando confirmação de remoção
+  const catRmAct = useAction();
+  const saveCat = async (e) => {
+    e.preventDefault();
+    const r = await a.run(() => put(`/admin/categories/${catEdit.id}`, { name: catEdit.name, active: catEdit.active }), 'Categoria atualizada.');
+    if (r) { setCatEdit(null); reloadAll(); }
+  };
+  const confirmRemoveCat = async () => {
+    const r = await catRmAct.run(() => del(`/admin/categories/${catRm.id}`));
+    if (!r) return; // o erro aparece dentro da janela; ela continua aberta
+    if (catEdit?.id === catRm.id) setCatEdit(null);
+    if (String(form?.category_id || '') === String(catRm.id)) setForm({ ...form, category_id: '' });
+    a.setMsg({ ok: true, msg: `Categoria ${catRm.name} removida.${r.products_uncategorized ? ` ${r.products_uncategorized} produto(s) continuam na loja, agora sem categoria.` : ''}` });
+    setCatRm(null); reloadAll();
+  };
 
   const save = async (e) => {
     e.preventDefault();
@@ -54,6 +70,31 @@ export default function LojaAdmin() {
           <input className={inputCls} placeholder="Nova categoria" value={cat} onChange={(e) => setCat(e.target.value)} required /><Btn type="submit" variant="ghost">Criar</Btn></form>
       </div>
 
+      <section aria-label="Categorias da loja" className="panel space-y-4 p-5">
+        <div>
+          <h2 className="text-lg font-bold">Categorias</h2>
+          <p className="text-sm text-silver-400">{(state.data?.categories || []).length} cadastrada(s). Remover uma categoria não apaga produtos: eles continuam na loja como “Sem categoria”.</p>
+        </div>
+        {(state.data?.categories || []).length === 0 ? <p className="text-sm text-silver-300">Nenhuma categoria cadastrada. Use o campo “Nova categoria” acima.</p> : (
+          <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{state.data.categories.map((c) => (
+            <li key={c.id} className="rounded-xl border border-brand-400/15 bg-ink-800/50 p-4">
+              {catEdit?.id === c.id ? (
+                <form onSubmit={saveCat} className="space-y-3">
+                  <Label text="Nome da categoria"><input className={inputCls} value={catEdit.name} onChange={(e) => setCatEdit({ ...catEdit, name: e.target.value })} minLength={2} maxLength={60} required autoFocus /></Label>
+                  <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={catEdit.active} onChange={(e) => setCatEdit({ ...catEdit, active: e.target.checked })} className="accent-brand-500" /> Visível na loja</label>
+                  <div className="flex gap-2"><Btn type="submit" busy={a.busy}>Salvar</Btn><Btn variant="ghost" onClick={() => setCatEdit(null)}>Cancelar</Btn></div>
+                </form>
+              ) : (<>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0"><p className="truncate font-display font-bold text-white">{c.name}</p><p className="text-xs text-silver-400">{c.product_count ?? 0} produto(s)</p></div>
+                  {c.active ? <Badge tone="green">Visível</Badge> : <Badge tone="gray">Oculta</Badge>}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2"><Btn variant="ghost" onClick={() => setCatEdit({ id: c.id, name: c.name, active: Boolean(c.active) })}>Editar</Btn><DeleteBtn label="Remover" onClick={() => setCatRm(c)} /></div>
+              </>)}
+            </li>))}</ul>
+        )}
+      </section>
+
       {form && (<Card><form onSubmit={save} className="grid gap-3 md:grid-cols-2">
         <Label text="Nome"><input className={inputCls} value={form.name} onChange={set('name')} required /></Label>
         <Label text="Preço (R$)"><input className={inputCls} value={form.price} onChange={set('price')} placeholder="0,00" required /></Label>
@@ -84,6 +125,10 @@ export default function LojaAdmin() {
       {can('estoque.gerenciar') && (<div><h2 className="mb-2 text-lg font-bold">Histórico de movimentações</h2>
         <Async state={hist}>{(d) => (<TableWrap><thead><tr><Th>Data</Th><Th>Produto</Th><Th>Tipo</Th><Th>Qtd</Th><Th>Responsável</Th><Th>Motivo</Th></tr></thead>
           <tbody className="divide-y divide-silver-400/10">{d.movements.map((m) => <tr key={m.id}><Td>{dt(m.created_at)}</Td><Td>{m.product}</Td><Td>{m.kind}</Td><Td>{m.quantity}</Td><Td>{m.actor}</Td><Td>{m.note}</Td></tr>)}</tbody></TableWrap>)}</Async></div>)}
+      <ConfirmDialog open={Boolean(catRm)} title="Remover esta categoria?" confirmLabel="Remover categoria" busyLabel="Removendo..." busy={catRmAct.busy} error={catRmAct.msg && !catRmAct.msg.ok ? catRmAct.msg.msg : ''} onCancel={() => setCatRm(null)} onConfirm={confirmRemoveCat}>
+        <p>A categoria <b className="text-white">{catRm?.name}</b> será removida{catRm?.product_count ? <> e os <b className="text-white">{catRm.product_count} produto(s)</b> dela ficarão sem categoria</> : ''}.</p>
+        <p>Nenhum produto, estoque, pedido ou histórico é apagado.</p>
+      </ConfirmDialog>
       <ConfirmDialog open={Boolean(rm)} title="Excluir este produto?" busy={rmAct.busy} error={rmAct.msg && !rmAct.msg.ok ? rmAct.msg.msg : ''} onCancel={() => setRm(null)} onConfirm={confirmRemove}>
         <p>O produto <b className="text-white">{rm?.name}</b> será removido do catálogo e deixará de poder ser comprado.</p>
         <p>Pedidos e compras antigas que incluem este produto <b className="text-white">não são apagados</b>: continuam no histórico com nome e valores.</p>

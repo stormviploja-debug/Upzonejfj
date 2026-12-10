@@ -1285,5 +1285,77 @@ console.log('# canal de vendas do Discord (BOT oficial: envio do comprovante, pa
   globalThis.fetch = realFetch; RP.setRasterizer(null);
 }
 
+console.log('# melhorias: categorias, logs de assinatura e histórico de renovações do cliente');
+{
+  console.log('  -- categorias: listar, editar e remover (produtos preservados)');
+  r = await owner.call('POST', '/admin/categories', { name: 'Para Editar' }); const catE = r.data.id; ok(r.status === 201, 'categoria de teste criada');
+  r = await owner.call('POST', '/admin/products', { name: 'Item da categoria', price_cents: 500, stock_available: 3, category_id: catE }); const prodC = r.data.id;
+  r = await owner.call('GET', '/admin/products'); const listed = r.data.categories.find((c) => c.id === catE);
+  ok(listed && listed.product_count === 1 && listed.name === 'Para Editar', 'painel lista todas as categorias com a contagem de produtos', JSON.stringify(listed));
+  ok(r.data.categories.some((c) => c.name === 'Eletrônicos'), 'categorias antigas continuam listadas');
+  r = await anon.call('PUT', `/admin/categories/${catE}`, { name: 'X' }); ok(r.status === 401, 'editar categoria sem login = 401');
+  r = await semPerm.call('PUT', `/admin/categories/${catE}`, { name: 'Novo Nome' }); ok(r.status === 403, 'editar categoria sem a permissão produtos.gerenciar = 403');
+  r = await owner.call('PUT', `/admin/categories/${catE}`, { name: 'a' }); ok(r.status === 400, 'nome curto demais é recusado');
+  r = await owner.call('PUT', `/admin/categories/${catE}`, { name: 'Eletrônicos' }); ok(r.status === 409, 'renomear para um nome que já existe = 409');
+  r = await owner.call('PUT', `/admin/categories/${catE}`, { name: 'Categoria Nova' }); ok(r.status === 200, 'categoria renomeada');
+  r = await anon.call('GET', '/shop/products?categoria=categoria-nova'); ok(r.data.products.length === 1 && r.data.products[0].category === 'Categoria Nova', 'loja usa o novo nome e o novo slug');
+  r = await owner.call('PUT', `/admin/categories/${catE}`, { active: false }); ok(r.status === 200, 'categoria pode ser ocultada');
+  r = await anon.call('GET', '/shop/products'); ok(!r.data.categories.some((c) => c.name === 'Categoria Nova'), 'categoria oculta não aparece nas abas da loja');
+  r = await owner.call('PUT', '/admin/categories/999999', { name: 'Fantasma' }); ok(r.status === 404, 'editar categoria inexistente = 404');
+  r = await semPerm.call('DELETE', `/admin/categories/${catE}`); ok(r.status === 403, 'remover categoria sem permissão = 403');
+  r = await owner.call('DELETE', `/admin/categories/${catE}`); ok(r.status === 200 && r.data.products_uncategorized === 1, 'categoria removida e o produto avisado como sem categoria', JSON.stringify(r.data));
+  ok(!(await DB.prepare('SELECT 1 FROM categories WHERE id = ?').bind(catE).first()), 'categoria apagada do banco');
+  const pc = await DB.prepare('SELECT id, category_id, stock_available, active FROM shop_products WHERE id = ?').bind(prodC).first();
+  ok(pc && pc.category_id === null && pc.stock_available === 3 && pc.active === 1, 'produto, estoque e situação continuam intactos (sem categoria)', JSON.stringify(pc));
+  r = await owner.call('DELETE', `/admin/categories/${catE}`); ok(r.status === 404, 'remover de novo = 404 com mensagem clara');
+  r = await owner.call('GET', '/admin/products'); ok(r.data.products.some((p) => p.id === prodC), 'produto segue na listagem do painel');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action IN ('categoria.editar','categoria.excluir')").first()).n >= 3, 'edição e remoção de categoria ficam na auditoria');
+
+  console.log('  -- histórico de renovações do cliente e logs de assinatura do painel');
+  const hc = new Client(); hc.ip = '7.7.7.7'; const hv = new Client(); hv.ip = '7.7.7.8';
+  await hc.call('POST', '/account/register', { name: 'Hilda', email: 'hilda@teste.com', password: 'senha-forte-9' });
+  await hv.call('POST', '/account/register', { name: 'Iago', email: 'iago@teste.com', password: 'senha-forte-9' });
+  const hUser = await DB.prepare("SELECT id FROM users WHERE email = 'hilda@teste.com'").first();
+  const iUser = await DB.prepare("SELECT id FROM users WHERE email = 'iago@teste.com'").first();
+  r = await hc.call('GET', '/account/vip/renewals'); ok(r.status === 200 && r.data.vip === null && r.data.renewals.length === 0, 'sem VIP: histórico vazio e vip nulo');
+  r = await anon.call('GET', '/account/vip/renewals'); ok(r.status === 401, 'histórico de renovações exige login');
+  const planH = (await owner.call('POST', '/admin/vip/plans', { name: 'VIP Histórico', price_cents: 2500, duration_days: 30 })).data.id;
+  const nowH = new Date().toISOString();
+  const subH = (await DB.prepare("INSERT INTO vip_subscriptions (user_id, plan_id, status, starts_at, expires_at, created_at) VALUES (?, ?, 'active', ?, ?, ?)").bind(hUser.id, planH, '2026-01-01T00:00:00.000Z', '2099-03-01T00:00:00.000Z', nowH).run()).meta.last_row_id;
+  const subI = (await DB.prepare("INSERT INTO vip_subscriptions (user_id, plan_id, status, starts_at, expires_at, created_at) VALUES (?, ?, 'active', ?, ?, ?)").bind(iUser.id, planH, '2026-01-01T00:00:00.000Z', '2099-02-01T00:00:00.000Z', nowH).run()).meta.last_row_id;
+  await DB.prepare("INSERT INTO orders (code, user_id, kind, status, subtotal_cents, discount_cents, total_cents, created_at, updated_at) VALUES ('UPZ-HIST001', ?, 'vip', 'pagamento_aprovado', 2500, 0, 2500, ?, ?)").bind(hUser.id, nowH, nowH).run().catch(() => null);
+  const ordH = await DB.prepare("SELECT id FROM orders WHERE code = 'UPZ-HIST001'").first();
+  await DB.prepare('INSERT INTO vip_renewals (subscription_id, order_id, days_added, previous_expires_at, new_expires_at, created_at) VALUES (?, ?, 30, NULL, ?, ?)').bind(subH, ordH?.id ?? null, '2099-02-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z').run();
+  await DB.prepare('INSERT INTO vip_renewals (subscription_id, order_id, days_added, previous_expires_at, new_expires_at, created_at) VALUES (?, NULL, 30, ?, ?, ?)').bind(subH, '2099-02-01T00:00:00.000Z', '2099-03-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z').run();
+  await DB.prepare('INSERT INTO vip_renewals (subscription_id, order_id, days_added, previous_expires_at, new_expires_at, created_at) VALUES (?, NULL, 15, NULL, ?, ?)').bind(subI, '2099-02-01T00:00:00.000Z', '2026-01-15T00:00:00.000Z').run();
+  r = await hc.call('GET', '/account/vip/renewals');
+  ok(r.status === 200 && r.data.vip.active === true && r.data.vip.plan === 'VIP Histórico' && r.data.renewals.length === 2, 'cliente vê o VIP e só as próprias renovações', JSON.stringify(r.data));
+  ok(r.data.renewals[0].days_added === 30 && r.data.renewals[0].plan === 'VIP Histórico' && r.data.renewals[1].order_code === (ordH ? 'UPZ-HIST001' : null), 'renovações vêm da mais nova para a mais antiga, com plano e pedido', JSON.stringify(r.data.renewals));
+  r = await hv.call('GET', '/account/vip/renewals'); ok(r.data.renewals.length === 1 && r.data.renewals[0].days_added === 15, 'isolamento: outro cliente não vê as renovações da Hilda');
+  await DB.prepare("UPDATE vip_subscriptions SET status = 'cancelled' WHERE id = ?").bind(subI).run();
+  r = await hv.call('GET', '/account/vip/renewals'); ok(r.data.vip.active === false && r.data.vip.status === 'cancelled', 'VIP cancelado: active = false e status cancelado');
+  r = await hv.call('GET', '/account/overview'); ok(r.data.vip.active === false && r.data.vip.status === 'cancelled' && r.data.renewals.length === 1, 'Meus benefícios: VIP cancelado sem VIP ativo e histórico mantido');
+
+  r = await owner.call('GET', '/admin/vip'); const logsAntes = r.data.renewals;
+  ok(logsAntes.length >= 3 && logsAntes.some((x) => x.customer_name === 'Hilda' && x.plan === 'VIP Histórico' && x.customer_email === 'hilda@teste.com'), 'painel mostra os logs com cliente, e-mail e plano', JSON.stringify(logsAntes[0]));
+  ok(logsAntes.some((x) => x.order_code === 'UPZ-HIST001' && x.total_cents === 2500), 'log mostra pedido e valor quando existe');
+  const subsAntesLimpar = r.data.subscriptions.length;
+  r = await anon.call('DELETE', '/admin/vip/logs'); ok(r.status === 401, 'limpar logs sem login = 401');
+  r = await cli.call('DELETE', '/admin/vip/logs'); ok(r.status === 401 || r.status === 403, 'cliente comum não limpa logs');
+  const semVip = new Client(); semVip.ip = '8.8.8.8'; await owner.call('POST', '/admin/admins', { username: 'caio', password: 'senha-longa-111', display_name: 'Caio', permissions: ['cupons.gerenciar'] }); await semVip.call('POST', '/auth/login', { username: 'caio', password: 'senha-longa-111' });
+  r = await semVip.call('DELETE', '/admin/vip/logs'); ok(r.status === 403, 'limpar logs sem a permissão vips.gerenciar = 403');
+  r = await semPerm.call('DELETE', '/admin/vip/logs'); ok(r.status === 200 && r.data.cleared === logsAntes.length, 'admin com vips.gerenciar limpa os logs', JSON.stringify(r.data));
+  r = await owner.call('GET', '/admin/vip'); ok(r.data.renewals.length === 0, 'lista de logs fica vazia depois de limpar');
+  ok(r.data.subscriptions.length === subsAntesLimpar && r.data.subscriptions.some((x) => x.id === subH && x.status === 'active'), 'assinaturas e VIPs ativos não são alterados pela limpeza');
+  ok((await DB.prepare('SELECT COUNT(*) n FROM vip_renewals').first()).n === logsAntes.length, 'nenhum registro de renovação foi apagado do banco');
+  r = await hc.call('GET', '/account/vip/renewals'); ok(r.data.renewals.length === 2, 'o histórico que o cliente vê continua completo depois da limpeza');
+  r = await hc.call('GET', '/account/overview'); ok(r.data.renewals.length === 2, 'Meus benefícios continua com o histórico depois da limpeza');
+  r = await owner.call('DELETE', '/admin/vip/logs'); ok(r.status === 200 && r.data.cleared === 0, 'limpar de novo não falha (nada a limpar)');
+  await DB.prepare('INSERT INTO vip_renewals (subscription_id, order_id, days_added, previous_expires_at, new_expires_at, created_at) VALUES (?, NULL, 10, ?, ?, ?)').bind(subH, '2099-03-01T00:00:00.000Z', '2099-03-11T00:00:00.000Z', nowH).run();
+  r = await owner.call('GET', '/admin/vip'); ok(r.data.renewals.length === 1 && r.data.renewals[0].days_added === 10, 'novos registros voltam a aparecer depois da limpeza');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action = 'vip.limpar_logs'").first()).n === 2, 'a limpeza fica registrada na auditoria');
+  r = await anon.call('GET', '/settings'); ok(!('vip_logs_cleared_before_id' in r.data.settings), 'a marca da limpeza não é pública');
+}
+
 console.log(`\nResultado: ${pass} passaram, ${failN} falharam`);
 process.exit(failN ? 1 : 0);

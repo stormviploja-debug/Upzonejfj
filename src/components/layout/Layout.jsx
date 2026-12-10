@@ -25,7 +25,7 @@ export default function Layout() {
   if (user?.needs_password) return <SetPasswordGate />;
 
   return (
-    <div className="relative flex min-h-screen flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] md:pb-0">
+    <div className="relative flex min-h-screen flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))]">
       <a
         href="#conteudo"
         className="sr-only z-50 rounded-md bg-brand-600 px-4 py-2 text-white focus:not-sr-only focus:fixed focus:left-4 focus:top-4"

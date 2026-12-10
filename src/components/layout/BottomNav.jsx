@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { LayoutGrid, Package, Store, User } from 'lucide-react';
 import { useCustomer } from '../../context/CustomerContext.jsx';
 
-// Menu fixo inferior (celular). Quatro abas, destaque deslizante na aba atual e some enquanto o teclado está em uso.
+// Menu fixo inferior (celular e computador). Quatro abas, destaque deslizante na aba atual e some enquanto o teclado está em uso.
 export default function BottomNav() {
   const { pathname } = useLocation();
   const { status, unread } = useCustomer();
@@ -28,10 +28,10 @@ export default function BottomNav() {
   const index = tabs.findIndex((t) => t.active);
 
   return (
-    <div className={`bottom-nav-wrap fixed inset-x-0 bottom-0 z-40 px-3 md:hidden ${typing ? 'bottom-nav-hidden' : ''}`}>
+    <div className={`bottom-nav-wrap pointer-events-none fixed inset-x-0 bottom-0 z-40 px-3 md:px-6 ${typing ? 'bottom-nav-hidden' : ''}`}>
       <nav
-        aria-label="Navegação principal (celular)"
-        className="relative mx-auto grid max-w-md grid-cols-4 rounded-2xl border border-brand-400/25 bg-gradient-to-b from-ink-700/95 to-ink-900/95 p-1.5 shadow-[0_10px_40px_rgba(29,78,216,0.35)] backdrop-blur-xl"
+        aria-label="Navegação principal"
+        className="pointer-events-auto relative mx-auto grid max-w-md grid-cols-4 rounded-2xl md:max-w-xl border border-brand-400/25 bg-gradient-to-b from-ink-700/95 to-ink-900/95 p-1.5 shadow-[0_10px_40px_rgba(29,78,216,0.35)] backdrop-blur-xl"
       >
         <span
           aria-hidden="true"
@@ -44,7 +44,7 @@ export default function BottomNav() {
             to={to}
             data-active={active}
             aria-current={active ? 'page' : undefined}
-            className={`bottom-nav-item tap relative z-10 flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[11px] font-medium transition-colors ${active ? 'text-white' : 'text-silver-400 active:text-white'}`}
+            className={`bottom-nav-item tap relative z-10 flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-[11px] font-medium transition-colors md:flex-row md:gap-2 md:py-3 md:text-sm md:font-semibold ${active ? 'text-white' : 'text-silver-400 active:text-white'}`}
           >
             <span className="relative">
               <Icon className="bottom-nav-icon h-[22px] w-[22px]" strokeWidth={active ? 2.4 : 2} aria-hidden="true" />
