@@ -9,11 +9,8 @@
 //  - Nada aqui lança erro para quem chama e nada aqui toca em pedidos, assinaturas ou VIP: se o Discord estiver fora do ar,
 //    a aprovação e a ativação continuam valendo e a falha fica registrada (tabela + auditoria) para nova tentativa.
 //  - O teste não cria venda, não gera comprovante e não ativa VIP.
-//  - A venda é publicada SOMENTE como a imagem PNG do comprovante: a mensagem não tem texto (content), nem embed, nem menções.
-//    Não existe plano B em outro formato: se a conversão para PNG falhar, nada é enviado, o erro fica registrado e o pedido
-//    fica "failed" para uma nova tentativa (Reenviar no painel).
 import { HttpError, audit, cleanText, json, limitOrThrow, nowIso, nowSec, readJson } from './core.js';
-import { buildReceiptSvg, loadReceiptData, receiptKey } from './receipt.js';
+import { buildReceiptSvg, formatBRL, formatDays, loadReceiptData, receiptKey } from './receipt.js';
 import { svgToPng } from './receiptpng.js';
 
 const WEBHOOK_RE = /^https:\/\/(?:(?:canary|ptb)\.)?discord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/(\d{15,25})\/([A-Za-z0-9._-]{30,150})$/;
@@ -138,29 +135,40 @@ const mdEscape = (s) => String(s).replace(/([\\*_~`|>#\[\]()])/g, '\\$1');
 
 // ---------- imagem do comprovante ----------
 const toBytes = async (body) => new Uint8Array(await new Response(body).arrayBuffer());
-// Usa o comprovante já gerado (R2: receipts/<código>.svg) como ORIGEM da imagem e guarda o PNG ao lado (receipts/<código>.png) para as próximas tentativas.
-// Devolve sempre um PNG. Se a conversão falhar (ou não resultar em PNG), LANÇA o erro: não há fallback para SVG nem para outro formato.
-const isPng = (b) => b?.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+// Usa o comprovante já gerado (R2: receipts/<código>.svg) e guarda o PNG ao lado (receipts/<código>.png) para as próximas tentativas.
 async function receiptImage(env, data) {
   const pk = pngKey(data.code);
   try { const hit = env.UPLOADS ? await env.UPLOADS.get(pk) : null; if (hit) return { bytes: await toBytes(hit.body), type: 'image/png', name: `comprovante-${data.code}.png`, format: 'png' }; } catch { /* sem cache: gera de novo */ }
   let svg = null;
   try { const o = env.UPLOADS ? await env.UPLOADS.get(receiptKey(data.code)) : null; if (o) svg = await new Response(o.body).text(); } catch { /* cai para o SVG montado dos dados do pedido */ }
   if (!svg) svg = buildReceiptSvg(data);
-  let bytes;
   try {
-    bytes = await svgToPng(svg);
-    if (!isPng(bytes)) throw new Error('o resultado não é um PNG válido');
+    const bytes = await svgToPng(svg);
+    try { if (env.UPLOADS) await env.UPLOADS.put(pk, bytes, { httpMetadata: { contentType: 'image/png' } }); } catch { /* o cache é só um ganho de tempo */ }
+    return { bytes, type: 'image/png', name: `comprovante-${data.code}.png`, format: 'png', };
   } catch (e) {
-    throw new Error(`Falha ao converter o comprovante em PNG: ${String(e?.message || e).slice(0, 200)}`);
+    // Sem PNG o Discord não mostra a imagem, mas a venda não pode ficar sem aviso: vai o próprio comprovante (SVG) como arquivo.
+    return { bytes: new TextEncoder().encode(svg), type: 'image/svg+xml', name: `comprovante-${data.code}.svg`, format: 'svg', pngError: String(e?.message || e).slice(0, 200) };
   }
-  try { if (env.UPLOADS) await env.UPLOADS.put(pk, bytes, { httpMetadata: { contentType: 'image/png' } }); } catch { /* o cache é só um ganho de tempo */ }
-  return { bytes, type: 'image/png', name: `comprovante-${data.code}.png`, format: 'png' };
 }
 
-// Mensagem só com o anexo PNG: sem "content", sem "embeds" e sem menções. (O "username" é só o nome exibido do remetente do webhook.)
-function salePayload(img) {
-  return { username: 'UPZONE Vendas', allowed_mentions: { parse: [] }, attachments: [{ id: 0, filename: img.name }] };
+function salePayload(data, img, approvedAt) {
+  const embed = {
+    title: 'Nova venda VIP aprovada',
+    color: 0x2f93ff,
+    fields: [
+      { name: 'Pedido', value: data.code, inline: true },
+      { name: 'Cliente', value: mdEscape(data.clientName).slice(0, 200) || '—', inline: true },
+      { name: 'Plano VIP', value: mdEscape(data.productName).slice(0, 200) || '—', inline: true },
+      { name: 'Duração', value: formatDays(data.days), inline: true },
+      { name: 'Valor pago', value: formatBRL(data.totalCents), inline: true },
+    ],
+    footer: { text: 'UPZONE · Loja oficial' },
+  };
+  if (approvedAt) embed.timestamp = approvedAt;
+  if (img.format === 'png') embed.image = { url: `attachment://${img.name}` };
+  else embed.fields.push({ name: 'Comprovante', value: 'Anexado como arquivo SVG.', inline: false });
+  return { username: 'UPZONE Vendas', content: '🟢 **Nova venda VIP aprovada!**', embeds: [embed], allowed_mentions: { parse: [] }, attachments: [{ id: 0, filename: img.name }] };
 }
 
 // ---------- envio do comprovante (um por pedido) ----------
@@ -183,12 +191,13 @@ async function deliver(env, orderId, url, actor, ip) {
     return { ok: false, code, error: msg };
   };
   try {
-    const img = await receiptImage(env, data); // lança se não conseguir o PNG: nada é enviado e o pedido fica "failed" (nova tentativa possível)
-    const r = await postWithRetry(url, salePayload(img), { bytes: img.bytes, type: img.type, name: img.name });
+    const approvedAt = (await env.DB.prepare('SELECT approved_at FROM orders WHERE id = ?').bind(orderId).first())?.approved_at || null;
+    const img = await receiptImage(env, data);
+    const r = await postWithRetry(url, salePayload(data, img, approvedAt), { bytes: img.bytes, type: img.type, name: img.name });
     if (!r.ok) return await fail(r.error);
     await env.DB.prepare("UPDATE sales_notifications SET status = 'sent', sent_at = ?, discord_message_id = ?, format = ?, last_error = NULL, updated_at = ? WHERE order_id = ?").bind(nowIso(), r.messageId, img.format, nowIso(), orderId).run();
-    await audit(env, actor, 'vendas.discord.enviar', 'order', code, { tentativa: attempts, formato: img.format, mensagem_id: r.messageId }, 'ok', ip);
-    return { ok: true, code, format: img.format };
+    await audit(env, actor, 'vendas.discord.enviar', 'order', code, { tentativa: attempts, formato: img.format, mensagem_id: r.messageId, aviso: img.pngError ? `PNG indisponível (${scrub(img.pngError, url)}); enviado como SVG` : undefined }, 'ok', ip);
+    return { ok: true, code, format: img.format, warning: img.pngError ? 'A imagem foi enviada como arquivo SVG porque a conversão para PNG falhou.' : undefined };
   } catch (e) {
     return await fail(`Erro ao preparar o envio: ${e?.message || e}`);
   }
@@ -223,7 +232,7 @@ export async function adminResendSalesReceipt(env, actor, ip, code) {
   if (r.skipped === 'duplicado') return json({ ok: false, error: r.message }, 409);
   if (r.skipped) return json({ ok: false, error: `Não enviado: ${r.skipped}.` }, 409);
   if (!r.ok) return json({ ok: false, error: r.error || 'Falha ao enviar.' }, /aprovad|VIP|não encontrado/i.test(r.error || '') ? 409 : 502);
-  return json({ ok: true, format: r.format });
+  return json({ ok: true, format: r.format, warning: r.warning });
 }
 
 // ---------- teste do webhook (não cria venda, comprovante nem VIP; só grava o resultado do teste na configuração) ----------

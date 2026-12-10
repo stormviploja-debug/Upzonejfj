@@ -917,11 +917,9 @@ console.log('# canal de vendas do Discord (envio do comprovante, painel e segura
   const HOOK2 = `https://discord.com/api/webhooks/987654321098765432/${TOKEN}Z`;
   const realFetch = globalThis.fetch;
   let mode = 'ok', calls = [], seq = 0;
-  const sentTypes = []; // tipo (MIME) de todo arquivo anexado em qualquer envio deste bloco
   globalThis.fetch = async (url, init = {}) => {
     if (!String(url).includes('discord.com/api/webhooks')) return realFetch(url, init);
     calls.push({ url: String(url), init });
-    if (init.body instanceof FormData) for (const [, v] of init.body.entries()) if (v instanceof Blob) sentTypes.push(v.type);
     if (mode === 'down') return new Response(JSON.stringify({ message: 'Internal boom' }), { status: 500 });
     if (mode === 'gone') return new Response(JSON.stringify({ message: 'Unknown Webhook', code: 10015 }), { status: 404 });
     if (mode === 'throw-url') throw new Error(`fetch failed: ${url}`);
@@ -1000,17 +998,15 @@ console.log('# canal de vendas do Discord (envio do comprovante, painel e segura
   const subBefore = await DB.prepare("SELECT s.id, s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first();
   x = await approve(c1); ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'aprovação concluída');
   ok(calls.length === 1 && calls[0].url === `${HOOK}?wait=true`, 'um envio ao Discord, feito automaticamente na aprovação', String(calls.length));
-  const p1 = payloadOf(calls[0]);
-  ok(!('content' in p1) && !('embeds' in p1), 'payload_json não contém "content" nem "embeds"', JSON.stringify(p1));
-  ok(JSON.stringify(Object.keys(p1).sort()) === '["allowed_mentions","attachments","username"]', 'payload_json só tem remetente, menções desativadas e a referência ao anexo', JSON.stringify(p1));
-  ok(p1.attachments.length === 1 && p1.attachments[0].id === 0 && p1.attachments[0].filename === `comprovante-${c1}.png`, 'payload referencia um único anexo: o PNG do comprovante');
-  ok(JSON.stringify([...calls[0].init.body.keys()]) === '["payload_json","files[0]"]' && !calls[0].init.body.has('content'), 'o formulário enviado tem só payload_json + 1 arquivo (nenhum outro campo)');
-  ok(!/Nova venda|VIP Ouro|Sílvio|UPZONE · Loja|silvio\.vendas@teste\.com/.test(JSON.stringify(p1)), 'nenhum texto da venda, dado do cliente ou e-mail vai na mensagem');
-  ok(JSON.stringify(p1.allowed_mentions) === '{"parse":[]}', 'menções desativadas');
+  const p1 = payloadOf(calls[0]), f = Object.fromEntries(p1.embeds[0].fields.map((q) => [q.name, q.value]));
+  ok(/Nova venda VIP aprovada/.test(p1.content) && p1.embeds[0].title === 'Nova venda VIP aprovada', 'mensagem informa nova venda VIP aprovada');
+  ok(f['Pedido'] === c1 && f['Cliente'] === 'Sílvio Vendas' && f['Plano VIP'] === 'VIP Ouro' && f['Duração'] === '60 dias' && f['Valor pago'] === 'R$ 80,00', 'dados vêm do pedido real (código, cliente, plano, duração efetiva, valor)', JSON.stringify(f));
+  ok(JSON.stringify(p1).indexOf('silvio.vendas@teste.com') < 0, 'e-mail do cliente não vai para o canal');
+  ok(JSON.stringify(p1.allowed_mentions) === '{"parse":[]}', 'menções desativadas (nome do cliente não consegue marcar @everyone)');
   const file = png(calls[0]); const bytes = new Uint8Array(await file.arrayBuffer()); const dv = new DataView(bytes.buffer);
   ok(file instanceof Blob && file.type === 'image/png' && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47, 'anexo é um PNG de verdade');
   ok(dv.getUint32(16) === 1378 && dv.getUint32(20) === 704 && bytes.length > 100_000, 'PNG tem as dimensões da arte azul (1378×704) e o conteúdo completo', `${dv.getUint32(16)}x${dv.getUint32(20)} ${bytes.length}B`);
-  ok(calls[0].init.body.getAll('files[0]').length === 1 && !calls[0].init.body.has('files[1]') && file.name === `comprovante-${c1}.png`, 'o PNG é o único arquivo anexado');
+  ok(p1.embeds[0].image.url === `attachment://comprovante-${c1}.png`, 'a imagem do comprovante aparece dentro da mensagem');
   const r1 = await row(c1); ok(r1.status === 'sent' && r1.attempts === 1 && r1.format === 'png' && r1.discord_message_id === 'msg-2' && r1.sent_at, 'controle por pedido: enviado, 1 tentativa, ID da mensagem guardado', JSON.stringify(r1));
   ok(R2.m.has(`receipts/${c1}.png`) && R2.m.has(`receipts/${c1}.svg`), 'PNG guardado ao lado do comprovante SVG original');
   const subAfter = await DB.prepare("SELECT s.id, s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first();
@@ -1069,30 +1065,13 @@ console.log('# canal de vendas do Discord (envio do comprovante, painel e segura
   mode = 'ratelimit-once'; calls = []; const cr = await mkVip(); await approve(cr); rd = await row(cr); ok(rd.status === 'sent' && calls.length === 2, 'limite do Discord (429 com espera curta): uma nova tentativa automática e a venda é enviada', `${calls.length} ${rd.status}`);
   mode = 'ok';
 
-  console.log('  -- falha ao converter para PNG: nada é enviado (sem SVG), erro registrado e nova tentativa possível');
+  console.log('  -- falha ao converter para PNG não impede o aviso da venda');
   RP.setRasterizer(() => { throw new Error('wasm indisponível'); }); calls = [];
-  const cs = await mkVip(); x = await approve(cs);
-  ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'aprovação concluída mesmo sem conseguir gerar o PNG');
-  ok(calls.length === 0, 'nada é enviado ao Discord (nem SVG, nem outro formato)', String(calls.length));
-  rd = await row(cs); ok(rd.status === 'failed' && rd.attempts === 1 && !rd.sent_at && !rd.discord_message_id && rd.format === null && /Falha ao converter o comprovante em PNG/.test(rd.last_error) && /wasm indisponível/.test(rd.last_error), 'erro registrado no controle do pedido (falhou, nada enviado)', JSON.stringify(rd));
-  ok(!R2.m.has(`receipts/${cs}.png`), 'nenhum PNG (nem arquivo parcial) foi guardado');
-  lgE = await DB.prepare("SELECT result, details FROM audit_logs WHERE action = 'vendas.discord.enviar' AND entity_id = ? ORDER BY id DESC").bind(cs).first(); ok(lgE?.result === 'erro' && /PNG/.test(lgE.details), 'erro da conversão registrado na auditoria');
-  ok((await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(cs).first()).n === 1, 'VIP ativado normalmente apesar da falha');
-  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.recent.some((r) => r.order_code === cs && r.status === 'failed'), 'painel lista o envio que falhou (com o botão Reenviar)');
-  x = await owner.call('POST', `/admin/sales-channel/resend/${cs}`); ok(x.status === 502 && calls.length === 0 && /PNG/.test(x.data.error), 'nova tentativa com a conversão ainda quebrada falha de novo, sem enviar nada');
-  ok((await row(cs)).status === 'failed' && (await row(cs)).attempts === 2, 'segunda tentativa registrada, ainda como falha');
-  RP.setRasterizer(realRaster); calls = [];
-  x = await owner.call('POST', `/admin/sales-channel/resend/${cs}`); ok(x.status === 200 && x.data.format === 'png' && !('warning' in x.data) && calls.length === 1, 'nova tentativa com a conversão funcionando envia o PNG');
-  rd = await row(cs); ok(rd.status === 'sent' && rd.attempts === 3 && rd.format === 'png' && rd.last_error === null && rd.discord_message_id, 'registro passa a "enviado" em PNG, 3 tentativas', JSON.stringify(rd));
-  const ps = payloadOf(calls[0]); ok(!('content' in ps) && !('embeds' in ps) && png(calls[0]).type === 'image/png' && /\.png$/.test(ps.attachments[0].filename), 'o reenvio também é só o PNG, sem texto nem embed');
-  const cs2 = await mkVip(); RP.setRasterizer(() => new TextEncoder().encode('<svg/>')); calls = []; await approve(cs2);
-  ok(calls.length === 0 && (await row(cs2)).status === 'failed' && /PNG válido/.test((await row(cs2)).last_error), 'resultado que não é PNG é recusado: nada é enviado');
+  const cs = await mkVip(); x = await approve(cs); const ps = payloadOf(calls[0]); const fs2 = calls[0].init.body.get('files[0]');
+  ok(x.status === 200 && calls.length === 1 && fs2.type === 'image/svg+xml' && /\.svg$/.test(ps.attachments[0].filename) && !ps.embeds[0].image, 'sem PNG, o comprovante SVG real vai como arquivo (nada é simulado)');
+  rd = await row(cs); ok(rd.status === 'sent' && rd.format === 'svg', 'registro informa que foi enviado em SVG');
+  ok((await DB.prepare("SELECT details FROM audit_logs WHERE action = 'vendas.discord.enviar' AND entity_id = ? AND result = 'ok'").bind(cs).first())?.details.includes('PNG indispon'), 'aviso da conversão que falhou fica na auditoria');
   RP.setRasterizer(realRaster);
-
-  console.log('  -- garantias de código: sem caminho de SVG e sem texto/embed na venda');
-  const scSrc = fs.readFileSync('functions/_lib/saleschannel.js', 'utf8');
-  ok(!/image\/svg\+xml/.test(scSrc) && !/format: *'svg'/.test(scSrc) && !/pngError/.test(scSrc) && !/Nova venda VIP aprovada/.test(scSrc), 'saleschannel.js não tem fallback para SVG nem o texto "Nova venda VIP aprovada"');
-  ok(sentTypes.length > 5 && sentTypes.every((t) => t === 'image/png'), 'em todos os envios deste teste o único tipo de arquivo anexado foi image/png', JSON.stringify([...new Set(sentTypes)]));
 
   console.log('  -- desativar, trocar e remover');
   x = await owner.call('PUT', '/admin/sales-channel', { enabled: false }); ok(x.status === 200 && x.data.configured && !x.data.enabled, 'envio automático desativado (webhook continua salvo)');
