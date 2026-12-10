@@ -43,7 +43,7 @@ Os botões só aparecem quando o `CLIENT_ID` e o `CLIENT_SECRET` do provedor exi
 
 | Nome | Tipo | Para que serve |
 |---|---|---|
-| `DISCORD_BOT_TOKEN` | **Secret** | Bot oficial da UPZONE: cargos VIP, avisos de pedidos/tickets e **envio da imagem do comprovante ao canal de vendas** (Painel → Configurações → Bot de vendas). O ID do canal fica no painel, não aqui. Permissões do bot no canal: Ver canal, Enviar mensagens e Anexar arquivos. |
+| `DISCORD_BOT_TOKEN` | **Secret** | Bot (cargos VIP, avisos de pedidos/tickets). |
 | `DISCORD_GUILD_ID` | Variável | ID do servidor. |
 | `DISCORD_ORDERS_CHANNEL_ID` | Variável | Canal de avisos de pedidos. |
 | `DISCORD_TICKETS_CHANNEL_ID` | Variável | Canal de tickets. |

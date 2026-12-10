@@ -1,7 +1,7 @@
 import { makeDB, makeR2 } from './d1-shim.mjs';
 import { onRequest } from '../functions/api/[[path]].js';
 
-const DB = makeDB(['migrations/0001_base.sql', 'migrations/0002_core.sql', 'migrations/0003_admin_oauth_sessoes_loja.sql', 'migrations/0004_tickets_chat.sql', 'migrations/0005_entregas.sql', 'migrations/0006_vip_compra.sql', 'migrations/0007_exclusao_logica.sql', 'migrations/0008_vip_visual.sql', 'migrations/0009_canal_vendas.sql', 'migrations/0010_bot_vendas.sql']);
+const DB = makeDB(['migrations/0001_base.sql', 'migrations/0002_core.sql', 'migrations/0003_admin_oauth_sessoes_loja.sql', 'migrations/0004_tickets_chat.sql', 'migrations/0005_entregas.sql', 'migrations/0006_vip_compra.sql', 'migrations/0007_exclusao_logica.sql', 'migrations/0008_vip_visual.sql', 'migrations/0009_canal_vendas.sql']);
 const R2 = makeR2();
 const env = { DB, UPLOADS: R2, ADMIN_USER: 'dono', ADMIN_PASSWORD: 'senha-do-dono-123', JWT_SECRET: 'x'.repeat(40) };
 let pass = 0, failN = 0;
@@ -902,68 +902,40 @@ console.log('# comprovante VIP automático');
   g = await RCP.generateVipReceipt(env, prod.id); ok(!g.ok && !R2.m.has(`receipts/${prod.code}.svg`), 'pedido de produto não gera comprovante VIP');
 }
 
-console.log('# bot de vendas do Discord (somente a imagem do comprovante, painel, segurança e migração)');
+console.log('# canal de vendas do Discord (envio do comprovante, painel e segurança)');
 {
   const SC = await import('../functions/_lib/saleschannel.js');
   const RP = await import('../functions/_lib/receiptpng.js');
+  const resvg = await import('../node_modules/@resvg/resvg-wasm/index.mjs');
   const fs = await import('node:fs');
-  // Rasterizador REAL (o mesmo resvg do Workers) quando as dependências estão instaladas (npm install). Sem elas, um PNG de teste com o
-  // cabeçalho certo é usado e as verificações que dependem da renderização real são marcadas como NÃO VERIFICADAS.
-  let REAL = false, realRaster;
-  try {
-    const resvg = await import('../node_modules/@resvg/resvg-wasm/index.mjs');
-    await resvg.initWasm(fs.readFileSync('node_modules/@resvg/resvg-wasm/index_bg.wasm'));
-    realRaster = (svg) => new resvg.Resvg(svg, { fitTo: { mode: 'original' } }).render().asPng(); REAL = true;
-  } catch {
-    realRaster = () => { const b = new Uint8Array(120_000); b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]); new DataView(b.buffer).setUint32(16, 1378); new DataView(b.buffer).setUint32(20, 704); return b; };
-    console.log('  AVISO: @resvg/resvg-wasm não está instalado neste ambiente; usando PNG de teste (a renderização real do PNG NÃO foi verificada aqui).');
-  }
+  await resvg.initWasm(fs.readFileSync('node_modules/@resvg/resvg-wasm/index_bg.wasm'));
+  const realRaster = (svg) => new resvg.Resvg(svg, { fitTo: { mode: 'original' } }).render().asPng(); // rasterizador REAL (o mesmo resvg do Workers), só carregado pelo Node
   RP.setRasterizer(realRaster);
 
-  // Token FICTÍCIO de teste (não é credencial real). Montado em partes para não casar com o padrão de Discord Bot Token do GitHub Push Protection.
-  const TOKEN = ['MTIzNDU2Nzg5MDEyMzQ1Njc4', 'GabcDE', 'SeCrEtToKeN_AbCdEf0123456789-xyzXYZ_01234'].join('.');
-  const GUILD = '800000000000000001', BOT = '900000000000000001', CH = '700000000000000001', CH2 = '700000000000000002', ROLE_BOT = '600000000000000001';
-  const PERM = (1n << 10n) | (1n << 11n) | (1n << 15n); // Ver canal + Enviar mensagens + Anexar arquivos
-  const D = 'https://discord.com/api/v10';
-  env.DISCORD_BOT_TOKEN = TOKEN;
+  const TOKEN = 'SeCrEtToKeN_AbCdEf0123456789-xyzXYZ_0123456789abcd';
+  const HOOK = `https://discord.com/api/webhooks/123456789012345678/${TOKEN}`;
+  const HOOK2 = `https://discord.com/api/webhooks/987654321098765432/${TOKEN}Z`;
   const realFetch = globalThis.fetch;
-  let mode = 'ok', calls = [], seq = 0, perms = { everyone: String(PERM), bot: '0' }, chan = {}, owner_id = '111111111111111111', botInGuild = true, timeoutUntil = null;
-  const defChan = (id) => ({ id, type: 0, guild_id: GUILD, name: 'vendas', permission_overwrites: [] });
-  const resetDiscord = () => { mode = 'ok'; perms = { everyone: String(PERM), bot: '0' }; chan = {}; owner_id = '111111111111111111'; botInGuild = true; timeoutUntil = null; };
+  let mode = 'ok', calls = [], seq = 0;
+  const sentTypes = []; // tipo (MIME) de todo arquivo anexado em qualquer envio deste bloco
   globalThis.fetch = async (url, init = {}) => {
-    const u = String(url);
-    if (!u.startsWith(D)) return realFetch(url, init);
-    const path = u.slice(D.length), method = init.method || 'GET';
-    calls.push({ method, path, init });
-    const J = (b, s = 200) => new Response(JSON.stringify(b), { status: s });
-    if (mode === 'throw-token') throw new Error(`fetch failed: ${init.headers?.Authorization} ${u}`);
+    if (!String(url).includes('discord.com/api/webhooks')) return realFetch(url, init);
+    calls.push({ url: String(url), init });
+    if (init.body instanceof FormData) for (const [, v] of init.body.entries()) if (v instanceof Blob) sentTypes.push(v.type);
+    if (mode === 'down') return new Response(JSON.stringify({ message: 'Internal boom' }), { status: 500 });
+    if (mode === 'gone') return new Response(JSON.stringify({ message: 'Unknown Webhook', code: 10015 }), { status: 404 });
+    if (mode === 'throw-url') throw new Error(`fetch failed: ${url}`);
     if (mode === 'timeout') throw Object.assign(new Error('timed out'), { name: 'TimeoutError' });
-    if (mode === 'badtoken') return J({ message: '401: Unauthorized', code: 0 }, 401);
-    if (init.headers?.Authorization !== `Bot ${TOKEN}`) return J({ message: '401: Unauthorized', code: 0 }, 401);
-    let m;
-    if (path === '/users/@me') return J({ id: BOT, username: 'UPZONE Bot' });
-    if ((m = path.match(/^\/channels\/(\d+)$/))) return chan[m[1]] === null ? J({ message: 'Unknown Channel', code: 10003 }, 404) : J(chan[m[1]] || defChan(m[1]));
-    if (path === `/guilds/${GUILD}`) return J({ id: GUILD, owner_id });
-    if (path === `/guilds/${GUILD}/members/${BOT}`) return botInGuild ? J({ roles: [ROLE_BOT], communication_disabled_until: timeoutUntil }) : J({ message: 'Unknown Member', code: 10007 }, 404);
-    if (path === `/guilds/${GUILD}/roles`) return J([{ id: GUILD, permissions: perms.everyone }, { id: ROLE_BOT, permissions: perms.bot }]);
-    if (method === 'POST' && /^\/channels\/\d+\/messages$/.test(path)) {
-      if (mode === 'down') return J({ message: 'Internal boom' }, 500);
-      if (mode === 'forbidden') return J({ message: 'Missing Access', code: 50001 }, 403);
-      if (mode === 'ratelimit-once' && calls.filter((c) => c.method === 'POST').length === 1) return J({ retry_after: 0.01 }, 429);
-      return J({ id: `msg-${++seq}` });
-    }
-    return J({ message: 'não mapeado no teste' }, 404);
+    if (mode === 'ratelimit-once' && calls.length === 1) return new Response(JSON.stringify({ retry_after: 0.01 }), { status: 429 });
+    return new Response(JSON.stringify({ id: `msg-${++seq}` }), { status: 200 });
   };
-  const posts = () => calls.filter((c) => c.method === 'POST');
   const cnt = async (t) => (await DB.prepare(`SELECT COUNT(*) n FROM ${t}`).first()).n;
   const row = (code) => DB.prepare('SELECT * FROM sales_notifications WHERE order_code = ?').bind(code).first();
-  const payloadOf = (c) => JSON.parse(c.init.body.get('payload_json'));
-  const fileOf = (c) => c.init.body.get('files[0]');
-  const idOf = async (code) => (await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(code).first()).id;
-  const testCall = async (who = owner, body) => { DB.raw.exec('DELETE FROM rate_limits'); return who.call('POST', '/admin/sales-channel/test', body); };
+  const payloadOf = (c) => (c.init.body instanceof FormData ? JSON.parse(c.init.body.get('payload_json')) : JSON.parse(c.init.body));
+  const png = (c) => c.init.body.get('files[0]');
 
   const sc = new Client(); sc.ip = '9.9.9.88';
-  let x = await sc.call('POST', '/account/register', { name: 'Sílvio Vendas', email: 'silvio.vendas@teste.com', password: 'senha-forte-1' }); ok(x.status === 201, 'cliente do teste do bot de vendas criado');
+  let x = await sc.call('POST', '/account/register', { name: 'Sílvio Vendas', email: 'silvio.vendas@teste.com', password: 'senha-forte-1' }); ok(x.status === 201, 'cliente do teste do canal de vendas criado');
   x = await owner.call('POST', '/admin/vip/plans', { name: 'VIP Ouro', price_cents: 4000, duration_days: 30 }); const plan = x.data.id;
   const mkVip = async (qty = 1, status = 'aguardando_aprovacao') => {
     const b = await sc.call('POST', '/vip/buy', { plan_id: plan, quantity: qty, game_id: 'Sv#' + Math.floor(Math.random() * 9000 + 1000) });
@@ -971,238 +943,177 @@ console.log('# bot de vendas do Discord (somente a imagem do comprovante, painel
     return b.data.order.code;
   };
   const approve = (code) => owner.call('POST', `/admin/orders/${code}/status`, { status: 'pagamento_aprovado' });
-  const vipRenewals = async (code) => (await DB.prepare('SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?').bind(code).first()).n;
 
-  console.log('  -- permissões');
-  x = await anon.call('GET', '/admin/sales-channel'); ok(x.status === 401, 'sem login não lê a configuração do bot');
-  x = await sc.call('GET', '/admin/sales-channel'); ok(x.status === 401, 'cliente comum não lê a configuração');
-  x = await sc.call('PUT', '/admin/sales-channel', { channel_id: CH }); ok(x.status === 401, 'cliente comum não altera o canal');
+  console.log('  -- permissões e segredo');
+  x = await anon.call('GET', '/admin/sales-channel'); ok(x.status === 401, 'sem login não lê a configuração do canal');
+  x = await sc.call('GET', '/admin/sales-channel'); ok(x.status === 401, 'cliente comum não lê a configuração do canal');
+  x = await sc.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 401, 'cliente comum não altera o canal');
   x = await sc.call('POST', '/admin/sales-channel/test'); ok(x.status === 401, 'cliente comum não dispara o teste');
   x = await sc.call('POST', '/admin/sales-channel/resend/UPZ-ABC'); ok(x.status === 401, 'cliente comum não reenvia');
   x = await semPerm.call('GET', '/admin/sales-channel'); ok(x.status === 403, 'admin sem "configuracoes.gerenciar" não lê (403)');
-  x = await semPerm.call('PUT', '/admin/sales-channel', { channel_id: CH }); ok(x.status === 403, 'admin sem permissão não altera o canal (403)');
-  x = await semPerm.call('PUT', '/admin/sales-channel', { enabled: false }); ok(x.status === 403, 'admin sem permissão não liga/desliga o envio (403)');
+  x = await semPerm.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 403, 'admin sem permissão não altera (403)');
   x = await semPerm.call('POST', '/admin/sales-channel/test'); ok(x.status === 403, 'admin sem permissão não testa (403)');
-  x = await semPerm.call('DELETE', '/admin/sales-channel'); ok(x.status === 403, 'admin sem permissão não remove o canal (403)');
-  x = await owner.call('GET', '/admin/sales-channel'); ok(x.status === 200 && x.data.available && x.data.token_configured === true && x.data.channel_id === null && x.data.configured === false && x.data.enabled === false && x.data.status === 'not_configured', 'estado inicial: token existe, canal não configurado', JSON.stringify(x.data));
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.status === 200 && x.data.available && x.data.configured === false && x.data.enabled === false, 'estado inicial: integração não configurada', JSON.stringify(x.data));
 
-  console.log('  -- validação do ID do canal');
-  for (const bad of ['abc', '12345', '1234567890123456', '123456789012345678901', '12345678901234567a', '<#700000000000000001>', 'https://discord.com/channels/1/2', 700000000000000001]) {
-    x = await owner.call('PUT', '/admin/sales-channel', { channel_id: bad }); ok(x.status === 400, `ID inválido recusado: ${String(bad).slice(0, 40)}`);
+  console.log('  -- validação do webhook');
+  for (const bad of ['http://discord.com/api/webhooks/123456789012345678/' + TOKEN, 'https://evil.example/api/webhooks/123456789012345678/' + TOKEN, 'https://discord.com.evil.test/api/webhooks/123456789012345678/' + TOKEN, HOOK + '?thread_id=1', 'https://discord.com/api/webhooks/abc/' + TOKEN, 'https://discord.com/api/webhooks/123456789012345678/curto', 'qualquer coisa']) {
+    x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: bad }); ok(x.status === 400, `webhook inválido recusado: ${bad.slice(0, 48)}`);
   }
-  x = await owner.call('PUT', '/admin/sales-channel', { enabled: true }); ok(x.status === 409, 'não ativa o envio sem canal salvo');
+  x = await owner.call('PUT', '/admin/sales-channel', { enabled: true }); ok(x.status === 409, 'não ativa o envio sem webhook configurado');
   x = await owner.call('PUT', '/admin/sales-channel', {}); ok(x.status === 400, 'salvar sem nada é recusado');
   ok((await cnt('sales_channel_config')) === 0, 'nada foi gravado pelas tentativas inválidas');
-  x = await testCall(); ok(x.status === 409 && calls.length === 0, 'teste sem canal salvo é recusado e não chama o Discord');
+  x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 409 && calls.length === 0, 'teste sem webhook salvo é recusado e não chama o Discord');
 
-  console.log('  -- sem canal: aprovação segue igual e nada é enviado');
+  console.log('  -- sem configuração: aprovação segue igual e nada é enviado');
   let c0 = await mkVip(); x = await approve(c0);
   ok(x.status === 200 && x.data.status === 'pagamento_aprovado' && calls.length === 0 && !(await row(c0)), 'aprovação com canal não configurado: funciona, nenhum envio, nenhum registro');
-  ok((await vipRenewals(c0)) === 1, 'VIP ativado normalmente sem o canal');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(c0).first()).n === 1, 'VIP ativado normalmente sem o canal');
 
-  console.log('  -- salvar o canal, mascarar e nunca expor o token');
-  x = await owner.call('PUT', '/admin/sales-channel', { channel_id: ` ${CH} ` }); ok(x.status === 200 && x.data.configured && x.data.enabled && x.data.channel_id === CH && x.data.status === 'untested', 'canal salvo (com espaços aparados): configurado, ativo e ainda não testado', JSON.stringify(x.data));
+  console.log('  -- salvar, mascarar e nunca expor');
+  x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 200 && x.data.configured && x.data.enabled, 'webhook salvo: configurado e ativo', JSON.stringify(x.data));
   const dump = JSON.stringify((await owner.call('GET', '/admin/sales-channel')).data);
-  ok(!dump.includes(TOKEN) && !dump.includes('SeCrEtToKeN') && !dump.includes('DISCORD_BOT_TOKEN='), 'resposta do painel nunca traz o token');
+  ok(!dump.includes(TOKEN) && !dump.includes('discord.com/api/webhooks') && !dump.includes('123456789012345678') && /5678/.test(dump), 'resposta do painel traz só um sufixo do ID (sem URL, sem token)', dump);
+  ok(!JSON.stringify(x.data).includes(TOKEN), 'resposta do PUT não devolve o webhook');
   const leaks = [];
-  for (const [path, who] of [['/settings', anon], ['/content', anon], ['/health', anon], ['/admin/settings', owner], ['/admin/integrations', owner], ['/admin/logs', owner], ['/auth/me', owner], ['/admin/sales-channel', owner], ['/admin/orders', owner]]) {
-    const r2 = await who.call('GET', path); const body = r2.data ? JSON.stringify(r2.data) : ''; if (body.includes(TOKEN) || body.includes('SeCrEtToKeN')) leaks.push(path);
+  for (const [path, who] of [['/settings', anon], ['/content', anon], ['/health', anon], ['/admin/settings', owner], ['/admin/integrations', owner], ['/admin/logs', owner], ['/auth/me', owner]]) {
+    const r2 = await who.call('GET', path); const body = r2.data ? JSON.stringify(r2.data) : ''; if (body.includes(TOKEN) || body.includes('123456789012345678')) leaks.push(path);
   }
-  ok(leaks.length === 0, 'token não aparece em nenhuma rota pública/administrativa de leitura', leaks.join(','));
-  ok((await DB.prepare('SELECT COUNT(*) n FROM sales_channel_config WHERE ' + ['channel_id', 'webhook_url', 'updated_by', 'last_test_error'].map((c2) => `${c2} LIKE '%SeCrEtToKeN%'`).join(' OR ')).first()).n === 0, 'token não foi gravado na tabela sales_channel_config');
-  ok((await DB.prepare('SELECT COUNT(*) n FROM app_settings WHERE value LIKE ?').bind('%SeCrEtToKeN%').first()).n === 0 && (await DB.prepare('SELECT COUNT(*) n FROM content WHERE value LIKE ?').bind('%SeCrEtToKeN%').first()).n === 0, 'token não foi parar em app_settings nem em content');
-  ok((await DB.prepare('SELECT COUNT(*) n FROM audit_logs WHERE action = ?').bind('vendas.canal.salvar').first()).n === 1, 'alteração do canal registrada na auditoria');
-  const feSrc = fs.readFileSync('src/components/admin/SalesChannelCard.jsx', 'utf8') + fs.readFileSync('src/pages/admin/ConfigAdmin.jsx', 'utf8');
-  ok(!/discord\.com\/api\/webhooks/.test(feSrc) && !/SeCrEtToKeN/.test(feSrc) && !/webhook_url/.test(feSrc), 'código do frontend não usa webhook nem contém token');
-  ok(!/process\.env|env\.DISCORD_BOT_TOKEN/.test(feSrc), 'frontend não lê variáveis do servidor');
+  ok(leaks.length === 0, 'webhook não aparece em nenhuma rota pública/administrativa de leitura', leaks.join(','));
+  ok((await DB.prepare("SELECT COUNT(*) n FROM app_settings WHERE value LIKE ?").bind(`%${TOKEN}%`).first()).n === 0 && (await DB.prepare("SELECT COUNT(*) n FROM content WHERE value LIKE ?").bind(`%${TOKEN}%`).first()).n === 0, 'webhook não foi parar em app_settings nem em content (só na tabela própria)');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ? OR entity_id LIKE ?").bind(`%${TOKEN}%`, `%${TOKEN}%`).first()).n === 0, 'webhook não aparece no log de auditoria');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE action = 'vendas.canal.salvar'").first()).n === 1, 'alteração do canal registrada na auditoria (sem a URL)');
+  const feSrc = fs.readFileSync('src/components/admin/SalesChannelCard.jsx', 'utf8') + fs.readFileSync('src/pages/admin/ConfigAdmin.jsx', 'utf8'); ok(!/discord\.com\/api\/webhooks\/\d/.test(feSrc), 'código do frontend não contém nenhum webhook');
 
-  console.log('  -- testar a conexão (somente leitura: nada de mensagem, venda ou VIP)');
-  const cntAll = async () => JSON.stringify([await cnt('orders'), await cnt('order_events'), await cnt('vip_subscriptions'), await cnt('vip_renewals'), await cnt('sales_notifications'), [...R2.m.keys()].length, (await DB.prepare('SELECT group_concat(status) s FROM orders').first()).s]);
-  const before = await cntAll(); calls = [];
-  x = await testCall(owner, { channel_id: CH2 }); // um ID vindo da requisição deve ser ignorado
-  ok(x.status === 200 && x.data.ok && x.data.bot.name === 'UPZONE Bot' && x.data.channel.name === 'vendas', 'teste ok: bot, canal e permissões', JSON.stringify(x.data));
-  ok(x.data.checks.length === 3 && x.data.checks.every((q) => q.ok) && ['Ver canal', 'Enviar mensagens', 'Anexar arquivos'].every((l) => x.data.checks.some((q) => q.label === l)), 'confere Ver canal, Enviar mensagens e Anexar arquivos');
-  ok(calls.length > 0 && calls.every((c) => c.method === 'GET') && posts().length === 0, 'o teste só LÊ (nenhum POST: nenhuma mensagem é enviada ao canal)', calls.map((c) => c.method + c.path).join(' '));
-  ok(calls.every((c) => !c.path.includes(CH2)) && calls.some((c) => c.path === `/channels/${CH}`), 'o teste usa só o canal salvo (ignora ID vindo da requisição)');
-  ok(calls.every((c) => c.init.headers.Authorization === `Bot ${TOKEN}`), 'autenticação pelo token do bot em todas as chamadas');
-  ok((await cntAll()) === before, 'teste não alterou pedidos, eventos, assinaturas, renovações, controle de envio nem arquivos do R2');
-  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.last_test?.ok === true && x.data.status === 'connected', 'painel mostra "conectado" depois do teste');
+  console.log('  -- teste do webhook (não cria venda, não gera comprovante, não ativa VIP)');
+  const snap = async () => JSON.stringify([await cnt('orders'), await cnt('order_events'), await cnt('vip_subscriptions'), await cnt('vip_renewals'), await cnt('sales_notifications'), [...R2.m.keys()].length, (await DB.prepare('SELECT group_concat(status) s FROM orders').first()).s]);
+  const before = await snap(); calls = [];
+  x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 200 && x.data.ok, 'teste enviado');
+  ok(calls.length === 1 && calls[0].url === `${HOOK}?wait=true` && typeof calls[0].init.body === 'string', 'teste usa o webhook salvo (e só ele), como JSON simples, sem arquivo');
+  const tp = payloadOf(calls[0]); ok(/TESTE/.test(tp.content) && /TESTE/.test(tp.embeds[0].title) && /Não é uma venda/.test(tp.embeds[0].description) && !tp.embeds[0].image && !('attachments' in tp), 'mensagem identificada claramente como TESTE, sem imagem de comprovante');
+  ok((await snap()) === before, 'teste não alterou pedidos, eventos, assinaturas, renovações, controle de envio nem arquivos do R2');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.last_test?.ok === true, 'último teste aparece no painel');
+  mode = 'gone'; x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 502 && /inválido ou removido/.test(x.data.error) && !JSON.stringify(x.data).includes(TOKEN), 'teste com webhook apagado no Discord informa o erro, sem vazar a URL');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.last_test?.ok === false, 'falha do teste fica visível no painel'); mode = 'ok';
 
-  const failCases = [
-    ['token inválido', () => { mode = 'badtoken'; }, (r) => r.status === 502 && /DISCORD_BOT_TOKEN/.test(r.data.error)],
-    ['canal inexistente', () => { chan[CH] = null; }, (r) => r.status === 502 && /não encontrado/.test(r.data.error)],
-    ['canal de voz', () => { chan[CH] = { ...defChan(CH), type: 2 }; }, (r) => r.status === 502 && /canal de texto/.test(r.data.error)],
-    ['canal de outro servidor', () => { env.DISCORD_GUILD_ID = '555555555555555555'; }, (r) => r.status === 502 && /outro servidor/.test(r.data.error)],
-    ['bot fora do servidor', () => { botInGuild = false; }, (r) => r.status === 502 && /não está neste servidor/.test(r.data.error)],
-    ['sem "Anexar arquivos"', () => { perms.everyone = String((1n << 10n) | (1n << 11n)); }, (r) => r.status === 502 && /Anexar arquivos/.test(r.data.error) && !/Enviar mensagens/.test(r.data.error)],
-    ['sem "Enviar mensagens" por regra do canal', () => { chan[CH] = { ...defChan(CH), permission_overwrites: [{ id: GUILD, type: 0, allow: '0', deny: String(1n << 11n) }] }; }, (r) => r.status === 502 && /Enviar mensagens/.test(r.data.error)],
-    ['sem "Ver canal" por regra do canal', () => { chan[CH] = { ...defChan(CH), permission_overwrites: [{ id: GUILD, type: 0, allow: '0', deny: String(1n << 10n) }] }; }, (r) => r.status === 502 && /Ver canal/.test(r.data.error)],
-    ['bot em timeout no servidor', () => { timeoutUntil = new Date(Date.now() + 3600_000).toISOString(); }, (r) => r.status === 502 && /timeout/.test(r.data.error)],
-    ['Discord sem resposta', () => { mode = 'timeout'; }, (r) => r.status === 502 && /Sem resposta do Discord/.test(r.data.error)],
-    ['erro de rede com o token na mensagem', () => { mode = 'throw-token'; }, (r) => r.status === 502 && /Falha de rede/.test(r.data.error)],
-  ];
-  for (const [label, setup, check] of failCases) {
-    resetDiscord(); calls = []; setup(); const b2 = await cntAll();
-    x = await testCall();
-    ok(check(x), `teste com ${label}: falha explicada`, JSON.stringify(x.data));
-    ok(posts().length === 0 && (await cntAll()) === b2 && !JSON.stringify(x.data).includes(TOKEN) && !JSON.stringify(x.data).includes('SeCrEtToKeN'), `teste com ${label}: sem mensagem, sem alterar dados, sem vazar o token`);
-    delete env.DISCORD_GUILD_ID;
-  }
-  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.last_test?.ok === false && x.data.status === 'error', 'falha do teste fica visível no painel');
-  resetDiscord();
-  // regras de permissão (mesma ordem de cálculo do Discord)
-  const base = { guildId: GUILD, botId: BOT, ownerId: '1', memberRoleIds: [ROLE_BOT], roles: [{ id: GUILD, permissions: String(PERM) }, { id: ROLE_BOT, permissions: '0' }] };
-  const has = (p, bit) => (p & bit) === bit;
-  ok(has(SC.channelPermissions({ ...base, overwrites: [{ id: GUILD, type: 0, allow: '0', deny: String(1n << 11n) }, { id: ROLE_BOT, type: 0, allow: String(1n << 11n), deny: '0' }] }), 1n << 11n), 'regra do cargo do bot libera o que @everyone nega');
-  ok(!has(SC.channelPermissions({ ...base, overwrites: [{ id: BOT, type: 1, allow: '0', deny: String(1n << 15n) }] }), 1n << 15n), 'regra específica do bot (membro) vale por último');
-  ok(has(SC.channelPermissions({ ...base, roles: [{ id: GUILD, permissions: '0' }, { id: ROLE_BOT, permissions: String(1n << 3n) }], overwrites: [{ id: GUILD, type: 0, allow: '0', deny: String(PERM) }] }), PERM), 'cargo Administrador tem tudo, mesmo com regras no canal');
-  ok(has(SC.channelPermissions({ ...base, ownerId: BOT, roles: [] }), PERM), 'dono do servidor tem tudo');
-
-  console.log('  -- token não configurado');
-  delete env.DISCORD_BOT_TOKEN; calls = [];
-  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.token_configured === false && x.data.configured === false && x.data.active === false && x.data.status === 'not_configured', 'painel mostra "token não configurado"');
-  x = await testCall(); ok(x.status === 409 && /DISCORD_BOT_TOKEN/.test(x.data.error) && calls.length === 0, 'teste sem token informa o Secret que falta');
-  const cNoTok = await mkVip(); x = await approve(cNoTok); ok(x.status === 200 && calls.length === 0 && !(await row(cNoTok)) && (await vipRenewals(cNoTok)) === 1, 'sem token: aprovação e VIP normais, nada enviado');
-  x = await owner.call('POST', `/admin/sales-channel/resend/${cNoTok}`); ok(x.status === 409 && /DISCORD_BOT_TOKEN/.test(x.data.error), 'reenvio sem token informa o que falta');
-  env.DISCORD_BOT_TOKEN = TOKEN; calls = [];
-  x = await owner.call('POST', `/admin/sales-channel/resend/${cNoTok}`); ok(x.status === 200 && posts().length === 1, 'com o token de volta, o pedido que ficou sem aviso pode ser enviado pelo painel');
-
-  console.log('  -- envio automático após a aprovação: SOMENTE a imagem');
+  console.log('  -- envio automático após a aprovação');
   calls = []; const c1 = await mkVip(2); ok(calls.length === 0 && !(await row(c1)), 'pedido pendente não envia nada');
   const subBefore = await DB.prepare("SELECT s.id, s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first();
   x = await approve(c1); ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'aprovação concluída');
-  ok(posts().length === 1 && posts()[0].path === `/channels/${CH}/messages` && posts()[0].init.headers.Authorization === `Bot ${TOKEN}`, 'uma mensagem, publicada pelo bot (token) no canal configurado', JSON.stringify(posts().map((q) => q.path)));
-  const p1 = payloadOf(posts()[0]); const form1 = posts()[0].init.body;
-  ok(JSON.stringify([...form1.keys()]) === '["payload_json","files[0]"]', 'a mensagem tem apenas o JSON de controle e UM arquivo');
-  ok(!('content' in p1) && !('embeds' in p1) && !('username' in p1) && !('components' in p1) && !('tts' in p1) && !('sticker_ids' in p1), 'sem texto, sem embed, sem componentes');
-  ok(JSON.stringify(Object.keys(p1).sort()) === '["allowed_mentions","attachments"]' && JSON.stringify(p1.allowed_mentions) === '{"parse":[]}' && p1.attachments.length === 1 && p1.attachments[0].filename === `comprovante-${c1}.png`, 'JSON só descreve o anexo e desliga menções', JSON.stringify(p1));
-  const file = fileOf(posts()[0]); const bytes = new Uint8Array(await file.arrayBuffer()); const dv = new DataView(bytes.buffer);
-  ok(file instanceof Blob && file.type === 'image/png' && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47, 'o anexo é um PNG');
-  ok(dv.getUint32(16) === 1378 && dv.getUint32(20) === 704 && bytes.length > 100_000, `PNG com as dimensões da arte azul (1378×704)${REAL ? '' : ' [NÃO VERIFICADO: PNG de teste, sem resvg instalado]'}`, `${dv.getUint32(16)}x${dv.getUint32(20)} ${bytes.length}B`);
-  const RCPT = await import('../functions/_lib/receipt.js'); const rd1 = await RCPT.loadReceiptData(env, await idOf(c1));
-  const svgSrc = await new Response((await R2.get(`receipts/${c1}.svg`)).body).text();
-  ok(rd1.code === c1 && rd1.clientName === 'Sílvio Vendas' && rd1.productName === 'VIP Ouro' && rd1.totalCents === 8000 && rd1.days === 60 && svgSrc.includes(c1) && svgSrc.length > 10_000, 'a imagem é desenhada com os dados reais do pedido (código, cliente, plano, valor, duração), e não com texto na mensagem', JSON.stringify({ ...rd1, svgBytes: svgSrc.length }));
-  const allText = JSON.stringify(p1) + [...form1.keys()].join('');
-  ok(!/Sílvio|VIP Ouro|R\$|silvio\.vendas/.test(allText), 'nenhum dado da venda vai como texto na mensagem');
-  const r1 = await row(c1); ok(r1.status === 'sent' && r1.attempts === 1 && r1.format === 'png' && /^msg-/.test(r1.discord_message_id) && r1.sent_at, 'controle por pedido: enviado, 1 tentativa, ID da mensagem guardado', JSON.stringify(r1));
+  ok(calls.length === 1 && calls[0].url === `${HOOK}?wait=true`, 'um envio ao Discord, feito automaticamente na aprovação', String(calls.length));
+  const p1 = payloadOf(calls[0]);
+  ok(!('content' in p1) && !('embeds' in p1), 'payload_json não contém "content" nem "embeds"', JSON.stringify(p1));
+  ok(JSON.stringify(Object.keys(p1).sort()) === '["allowed_mentions","attachments","username"]', 'payload_json só tem remetente, menções desativadas e a referência ao anexo', JSON.stringify(p1));
+  ok(p1.attachments.length === 1 && p1.attachments[0].id === 0 && p1.attachments[0].filename === `comprovante-${c1}.png`, 'payload referencia um único anexo: o PNG do comprovante');
+  ok(JSON.stringify([...calls[0].init.body.keys()]) === '["payload_json","files[0]"]' && !calls[0].init.body.has('content'), 'o formulário enviado tem só payload_json + 1 arquivo (nenhum outro campo)');
+  ok(!/Nova venda|VIP Ouro|Sílvio|UPZONE · Loja|silvio\.vendas@teste\.com/.test(JSON.stringify(p1)), 'nenhum texto da venda, dado do cliente ou e-mail vai na mensagem');
+  ok(JSON.stringify(p1.allowed_mentions) === '{"parse":[]}', 'menções desativadas');
+  const file = png(calls[0]); const bytes = new Uint8Array(await file.arrayBuffer()); const dv = new DataView(bytes.buffer);
+  ok(file instanceof Blob && file.type === 'image/png' && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47, 'anexo é um PNG de verdade');
+  ok(dv.getUint32(16) === 1378 && dv.getUint32(20) === 704 && bytes.length > 100_000, 'PNG tem as dimensões da arte azul (1378×704) e o conteúdo completo', `${dv.getUint32(16)}x${dv.getUint32(20)} ${bytes.length}B`);
+  ok(calls[0].init.body.getAll('files[0]').length === 1 && !calls[0].init.body.has('files[1]') && file.name === `comprovante-${c1}.png`, 'o PNG é o único arquivo anexado');
+  const r1 = await row(c1); ok(r1.status === 'sent' && r1.attempts === 1 && r1.format === 'png' && r1.discord_message_id === 'msg-2' && r1.sent_at, 'controle por pedido: enviado, 1 tentativa, ID da mensagem guardado', JSON.stringify(r1));
   ok(R2.m.has(`receipts/${c1}.png`) && R2.m.has(`receipts/${c1}.svg`), 'PNG guardado ao lado do comprovante SVG original');
   const subAfter = await DB.prepare("SELECT s.id, s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first();
-  ok(subAfter && subAfter.expires_at !== subBefore.expires_at && (await vipRenewals(c1)) === 1, 'VIP ativado uma única vez por este pedido');
+  ok(subAfter && subAfter.expires_at !== subBefore.expires_at && (await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(c1).first()).n === 1, 'VIP ativado uma única vez por este pedido');
 
   console.log('  -- duplicidade e concorrência');
   const renewBefore = await cnt('vip_renewals'); const expBefore = (await DB.prepare('SELECT expires_at FROM vip_subscriptions WHERE id = ?').bind(subAfter.id).first()).expires_at;
   calls = []; x = await approve(c1); ok(x.status === 409 && calls.length === 0, 'aprovar de novo o mesmo pedido é recusado e não reenvia');
-  const again = await SC.sendSalesReceipt(env, await idOf(c1)); ok(again.skipped === 'duplicado' && calls.length === 0, 'reprocessar o pedido já enviado não gera segunda mensagem');
+  const again = await SC.sendSalesReceipt(env, (await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(c1).first()).id); ok(again.skipped === 'duplicado' && calls.length === 0, 'reprocessar o pedido já enviado não gera segunda mensagem');
   x = await owner.call('POST', `/admin/sales-channel/resend/${c1}`); ok(x.status === 409 && calls.length === 0, 'reenvio manual de pedido já enviado é bloqueado');
   ok((await cnt('vip_renewals')) === renewBefore && (await DB.prepare('SELECT expires_at FROM vip_subscriptions WHERE id = ?').bind(subAfter.id).first()).expires_at === expBefore, 'nenhuma tentativa de envio reativou o VIP nem mudou a validade');
   await owner.call('PUT', '/admin/sales-channel', { enabled: false });
   const cc = await mkVip(); x = await approve(cc); ok(x.status === 200 && !(await row(cc)), 'preparação da corrida: pedido aprovado com envio desligado');
   await owner.call('PUT', '/admin/sales-channel', { enabled: true }); calls = [];
-  const ccId = await idOf(cc);
+  const ccId = (await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(cc).first()).id;
   const race = await Promise.all(Array.from({ length: 6 }, () => SC.sendSalesReceipt(env, ccId)));
-  ok(posts().length === 1 && race.filter((q) => q.ok).length === 1 && race.filter((q) => q.skipped === 'duplicado').length === 5, '6 envios simultâneos do mesmo pedido: só 1 vai ao Discord', `${posts().length} ${JSON.stringify(race.map((q) => q.ok || q.skipped))}`);
+  ok(calls.length === 1 && race.filter((q) => q.ok).length === 1 && race.filter((q) => q.skipped === 'duplicado').length === 5, '6 envios simultâneos do mesmo pedido: só 1 vai ao Discord', `${calls.length} ${JSON.stringify(race.map((q) => q.ok || q.skipped))}`);
   ok((await row(cc)).attempts === 1 && (await DB.prepare('SELECT COUNT(*) n FROM sales_notifications WHERE order_code = ?').bind(cc).first()).n === 1, 'um único registro de controle, 1 tentativa');
 
   console.log('  -- só pedidos VIP efetivamente aprovados');
   calls = [];
   const cPend = await mkVip(1, 'aguardando_pagamento'), cWait = await mkVip(1, 'aguardando_aprovacao'), cRef = await mkVip();
   x = await owner.call('POST', `/admin/orders/${cRef}/status`, { status: 'recusado', note: 'comprovante inválido' }); ok(x.status === 200, 'pedido recusado');
+  const idOf = async (code) => (await DB.prepare('SELECT id FROM orders WHERE code = ?').bind(code).first()).id;
   for (const [label, code] of [['aguardando pagamento', cPend], ['aguardando aprovação', cWait], ['recusado', cRef]]) {
-    const q = await SC.sendSalesReceipt(env, await idOf(code), { manual: true }); ok(!q.ok && posts().length === 0 && !(await row(code)), `pedido ${label} nunca é enviado (nem manualmente)`, JSON.stringify(q));
-    x = await owner.call('POST', `/admin/sales-channel/resend/${code}`); ok(x.status === 409 && posts().length === 0, `reenvio manual de pedido ${label} é recusado`);
+    const q = await SC.sendSalesReceipt(env, await idOf(code), { manual: true }); ok(!q.ok && calls.length === 0 && !(await row(code)), `pedido ${label} nunca é enviado (nem manualmente)`, JSON.stringify(q));
+    x = await owner.call('POST', `/admin/sales-channel/resend/${code}`); ok(x.status === 409 && calls.length === 0, `reenvio manual de pedido ${label} é recusado`);
   }
   const prodOrder = await DB.prepare("SELECT id, code FROM orders WHERE kind = 'product' LIMIT 1").first();
-  const qp = await SC.sendSalesReceipt(env, prodOrder.id, { manual: true }); ok(!qp.ok && posts().length === 0, 'pedido de produto (não VIP) não vai para o canal de vendas');
+  const qp = await SC.sendSalesReceipt(env, prodOrder.id, { manual: true }); ok(!qp.ok && calls.length === 0, 'pedido de produto (não VIP) não vai para o canal de vendas');
   const cCanc = await mkVip(); await approve(cCanc); calls = []; await owner.call('POST', `/admin/orders/${cCanc}/status`, { status: 'cancelado', note: 'cancelado depois' });
   await DB.prepare('DELETE FROM sales_notifications WHERE order_code = ?').bind(cCanc).run();
-  const qc = await SC.sendSalesReceipt(env, await idOf(cCanc), { manual: true }); ok(!qc.ok && posts().length === 0, 'venda aprovada que depois foi cancelada não é (re)enviada');
+  const qc = await SC.sendSalesReceipt(env, await idOf(cCanc), { manual: true }); ok(!qc.ok && calls.length === 0, 'venda aprovada que depois foi cancelada não é (re)enviada');
   x = await owner.call('POST', '/admin/sales-channel/resend/UPZ-NAOEXISTE'); ok(x.status === 404, 'reenvio de pedido inexistente = 404');
 
-  console.log('  -- Discord indisponível ou sem permissão: aprovação e VIP continuam valendo');
+  console.log('  -- Discord indisponível: aprovação e VIP continuam valendo');
   calls = []; mode = 'down'; const cd = await mkVip(); x = await approve(cd);
   ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'aprovação concluída mesmo com o Discord fora do ar');
-  ok((await DB.prepare('SELECT status FROM orders WHERE code = ?').bind(cd).first()).status === 'pagamento_aprovado' && (await vipRenewals(cd)) === 1, 'pedido segue aprovado e o VIP foi ativado');
+  ok((await DB.prepare('SELECT status FROM orders WHERE code = ?').bind(cd).first()).status === 'pagamento_aprovado' && (await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(cd).first()).n === 1, 'pedido segue aprovado e o VIP foi ativado');
   let rd = await row(cd); ok(rd.status === 'failed' && rd.attempts === 1 && /HTTP 500/.test(rd.last_error) && !rd.sent_at, 'falha registrada no controle do pedido', JSON.stringify(rd));
-  const lgE = await DB.prepare("SELECT result, details FROM audit_logs WHERE action = 'vendas.discord.enviar' AND entity_id = ? ORDER BY id DESC").bind(cd).first(); ok(lgE?.result === 'erro' && /HTTP 500/.test(lgE.details), 'falha registrada no log de auditoria');
+  let lgE = await DB.prepare("SELECT result, details FROM audit_logs WHERE action = 'vendas.discord.enviar' AND entity_id = ? ORDER BY id DESC").bind(cd).first(); ok(lgE?.result === 'erro' && /HTTP 500/.test(lgE.details), 'falha registrada no log de auditoria');
   x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.recent.some((r) => r.order_code === cd && r.status === 'failed'), 'painel lista o envio que falhou');
   const renewD = await cnt('vip_renewals'), expD = (await DB.prepare("SELECT s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first()).expires_at;
-  mode = 'ok'; calls = []; x = await owner.call('POST', `/admin/sales-channel/resend/${cd}`); ok(x.status === 200 && x.data.ok && posts().length === 1, 'reenvio manual depois que o Discord volta');
-  rd = await row(cd); ok(rd.status === 'sent' && rd.attempts === 2 && rd.last_error === null, 'registro passa a "enviado" com 2 tentativas (histórico preservado)');
+  mode = 'ok'; calls = []; x = await owner.call('POST', `/admin/sales-channel/resend/${cd}`); ok(x.status === 200 && x.data.ok && calls.length === 1, 'reenvio manual depois que o Discord volta');
+  rd = await row(cd); ok(rd.status === 'sent' && rd.attempts === 2 && rd.last_error === null, 'registro passa a "enviado" com 2 tentativas');
   ok((await cnt('vip_renewals')) === renewD && (await DB.prepare("SELECT s.expires_at FROM vip_subscriptions s JOIN users u ON u.id = s.user_id WHERE u.email = 'silvio.vendas@teste.com'").first()).expires_at === expD, 'o reenvio não ativou o VIP de novo nem mudou a validade');
-  mode = 'forbidden'; calls = []; const cfb = await mkVip(); x = await approve(cfb); rd = await row(cfb);
-  ok(x.status === 200 && rd.status === 'failed' && /HTTP 403/.test(rd.last_error) && /Anexar arquivos/.test(rd.last_error) && (await vipRenewals(cfb)) === 1, 'bot sem permissão (403): aprovação e VIP valem; erro explica as permissões necessárias', rd.last_error);
+  ok(R2.m.has(`receipts/${cd}.png`), 'PNG reaproveitado/guardado para as tentativas');
 
-  console.log('  -- erros nunca vazam o token');
-  mode = 'throw-token'; calls = []; const ce = await mkVip(); x = await approve(ce);
-  rd = await row(ce); ok(x.status === 200 && rd.status === 'failed' && !rd.last_error.includes(TOKEN) && !rd.last_error.includes('SeCrEtToKeN') && /Falha de rede/.test(rd.last_error), 'erro de rede com o token dentro da mensagem é limpo antes de gravar', rd.last_error);
-  ok((await DB.prepare('SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ? OR entity_id LIKE ?').bind('%SeCrEtToKeN%', '%SeCrEtToKeN%').first()).n === 0, 'auditoria continua sem o token');
-  const errs = []; const origErr = console.error, origLog = console.log; console.error = (...a) => { errs.push(a.join(' ')); }; mode = 'throw-token'; const cf = await mkVip(); await approve(cf); console.error = origErr;
-  ok(!errs.join('\n').includes('SeCrEtToKeN'), 'console/log do Worker também não recebe o token');
-  ok((await DB.prepare('SELECT COUNT(*) n FROM sales_notifications WHERE last_error LIKE ?').bind('%SeCrEtToKeN%').first()).n === 0, 'nenhuma linha de sales_notifications contém o token');
+  console.log('  -- erros nunca vazam o webhook');
+  mode = 'throw-url'; calls = []; const ce = await mkVip(); x = await approve(ce);
+  rd = await row(ce); ok(x.status === 200 && rd.status === 'failed' && !rd.last_error.includes(TOKEN) && !rd.last_error.includes('123456789012345678/') && /Falha de rede/.test(rd.last_error), 'erro de rede com a URL dentro da mensagem é limpo antes de gravar', rd.last_error);
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ?").bind(`%${TOKEN}%`).first()).n === 0, 'auditoria continua sem o token');
+  const errs = []; const origErr = console.error; console.error = (...a) => { errs.push(a.join(' ')); }; mode = 'throw-url'; const cf = await mkVip(); await approve(cf); console.error = origErr;
+  ok(!errs.join('\n').includes(TOKEN), 'console/log do Worker também não recebe o token');
   mode = 'timeout'; const ct = await mkVip(); x = await approve(ct); rd = await row(ct); ok(x.status === 200 && rd.status === 'failed' && /Sem resposta do Discord/.test(rd.last_error) && /confira o canal/.test(rd.last_error), 'timeout: falha registrada com aviso para conferir o canal antes de reenviar');
-  mode = 'ratelimit-once'; calls = []; const cr = await mkVip(); await approve(cr); rd = await row(cr); ok(rd.status === 'sent' && posts().length === 2, 'limite do Discord (429 com espera curta): uma nova tentativa automática e a venda é enviada', `${posts().length} ${rd.status}`);
+  mode = 'ratelimit-once'; calls = []; const cr = await mkVip(); await approve(cr); rd = await row(cr); ok(rd.status === 'sent' && calls.length === 2, 'limite do Discord (429 com espera curta): uma nova tentativa automática e a venda é enviada', `${calls.length} ${rd.status}`);
   mode = 'ok';
 
-  console.log('  -- sem PNG não há envio (nunca outro formato)');
+  console.log('  -- falha ao converter para PNG: nada é enviado (sem SVG), erro registrado e nova tentativa possível');
   RP.setRasterizer(() => { throw new Error('wasm indisponível'); }); calls = [];
   const cs = await mkVip(); x = await approve(cs);
-  ok(x.status === 200 && posts().length === 0 && (await vipRenewals(cs)) === 1, 'conversão para PNG falhou: aprovação e VIP valem e NADA é enviado ao Discord');
-  rd = await row(cs); ok(rd.status === 'failed' && /PNG/.test(rd.last_error), 'falha registrada com o motivo (PNG)', rd.last_error);
-  RP.setRasterizer(realRaster); calls = []; x = await owner.call('POST', `/admin/sales-channel/resend/${cs}`);
-  ok(x.status === 200 && posts().length === 1 && fileOf(posts()[0]).type === 'image/png' && (await row(cs)).format === 'png', 'com a conversão de volta, o reenvio manual publica o PNG');
+  ok(x.status === 200 && x.data.status === 'pagamento_aprovado', 'aprovação concluída mesmo sem conseguir gerar o PNG');
+  ok(calls.length === 0, 'nada é enviado ao Discord (nem SVG, nem outro formato)', String(calls.length));
+  rd = await row(cs); ok(rd.status === 'failed' && rd.attempts === 1 && !rd.sent_at && !rd.discord_message_id && rd.format === null && /Falha ao converter o comprovante em PNG/.test(rd.last_error) && /wasm indisponível/.test(rd.last_error), 'erro registrado no controle do pedido (falhou, nada enviado)', JSON.stringify(rd));
+  ok(!R2.m.has(`receipts/${cs}.png`), 'nenhum PNG (nem arquivo parcial) foi guardado');
+  lgE = await DB.prepare("SELECT result, details FROM audit_logs WHERE action = 'vendas.discord.enviar' AND entity_id = ? ORDER BY id DESC").bind(cs).first(); ok(lgE?.result === 'erro' && /PNG/.test(lgE.details), 'erro da conversão registrado na auditoria');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(cs).first()).n === 1, 'VIP ativado normalmente apesar da falha');
+  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.recent.some((r) => r.order_code === cs && r.status === 'failed'), 'painel lista o envio que falhou (com o botão Reenviar)');
+  x = await owner.call('POST', `/admin/sales-channel/resend/${cs}`); ok(x.status === 502 && calls.length === 0 && /PNG/.test(x.data.error), 'nova tentativa com a conversão ainda quebrada falha de novo, sem enviar nada');
+  ok((await row(cs)).status === 'failed' && (await row(cs)).attempts === 2, 'segunda tentativa registrada, ainda como falha');
+  RP.setRasterizer(realRaster); calls = [];
+  x = await owner.call('POST', `/admin/sales-channel/resend/${cs}`); ok(x.status === 200 && x.data.format === 'png' && !('warning' in x.data) && calls.length === 1, 'nova tentativa com a conversão funcionando envia o PNG');
+  rd = await row(cs); ok(rd.status === 'sent' && rd.attempts === 3 && rd.format === 'png' && rd.last_error === null && rd.discord_message_id, 'registro passa a "enviado" em PNG, 3 tentativas', JSON.stringify(rd));
+  const ps = payloadOf(calls[0]); ok(!('content' in ps) && !('embeds' in ps) && png(calls[0]).type === 'image/png' && /\.png$/.test(ps.attachments[0].filename), 'o reenvio também é só o PNG, sem texto nem embed');
+  const cs2 = await mkVip(); RP.setRasterizer(() => new TextEncoder().encode('<svg/>')); calls = []; await approve(cs2);
+  ok(calls.length === 0 && (await row(cs2)).status === 'failed' && /PNG válido/.test((await row(cs2)).last_error), 'resultado que não é PNG é recusado: nada é enviado');
+  RP.setRasterizer(realRaster);
 
-  console.log('  -- desativar, trocar de canal e remover');
-  x = await owner.call('PUT', '/admin/sales-channel', { enabled: false }); ok(x.status === 200 && x.data.channel_id === CH && !x.data.enabled, 'envio automático desativado e salvo no banco (canal continua salvo)');
-  ok((await DB.prepare('SELECT enabled FROM sales_channel_config WHERE id = 1').first()).enabled === 0, 'a opção fica gravada permanentemente no D1');
+  console.log('  -- garantias de código: sem caminho de SVG e sem texto/embed na venda');
+  const scSrc = fs.readFileSync('functions/_lib/saleschannel.js', 'utf8');
+  ok(!/image\/svg\+xml/.test(scSrc) && !/format: *'svg'/.test(scSrc) && !/pngError/.test(scSrc) && !/Nova venda VIP aprovada/.test(scSrc), 'saleschannel.js não tem fallback para SVG nem o texto "Nova venda VIP aprovada"');
+  ok(sentTypes.length > 5 && sentTypes.every((t) => t === 'image/png'), 'em todos os envios deste teste o único tipo de arquivo anexado foi image/png', JSON.stringify([...new Set(sentTypes)]));
+
+  console.log('  -- desativar, trocar e remover');
+  x = await owner.call('PUT', '/admin/sales-channel', { enabled: false }); ok(x.status === 200 && x.data.configured && !x.data.enabled, 'envio automático desativado (webhook continua salvo)');
   calls = []; const cx = await mkVip(); x = await approve(cx); ok(x.status === 200 && calls.length === 0 && !(await row(cx)), 'desativado: aprovação funciona e nada é enviado');
-  x = await testCall(); ok(x.status === 200 && posts().length === 0, 'teste continua disponível com o envio desativado (e sem enviar mensagem)');
-  calls = []; x = await owner.call('POST', `/admin/sales-channel/resend/${cx}`); ok(x.status === 200 && posts().length === 1 && (await row(cx)).status === 'sent', 'reenvio manual funciona mesmo com o automático desligado (ação explícita do administrador)');
-  await DB.prepare("UPDATE sales_channel_config SET webhook_url = 'https://discord.com/api/webhooks/123456789012345678/legado' WHERE id = 1").run();
-  x = await owner.call('GET', '/admin/sales-channel'); ok(x.data.legacy_webhook_ignored === true && !JSON.stringify(x.data).includes('legado'), 'webhook da versão anterior é ignorado e nunca exibido');
-  x = await owner.call('PUT', '/admin/sales-channel', { channel_id: CH2, enabled: true }); ok(x.status === 200 && x.data.enabled && x.data.channel_id === CH2 && x.data.last_test === null && x.data.status === 'untested', 'canal trocado: novo canal, último teste zerado');
-  ok((await DB.prepare('SELECT webhook_url FROM sales_channel_config WHERE id = 1').first()).webhook_url === null, 'webhook antigo apagado do banco ao salvar o canal do bot');
-  calls = []; const cy = await mkVip(); await approve(cy); ok(posts().length === 1 && posts()[0].path === `/channels/${CH2}/messages`, 'novas vendas vão para o novo canal');
-  x = await owner.call('PUT', '/admin/sales-channel', { channel_id: CH2 }); ok(x.status === 200, 'salvar o mesmo canal de novo é inofensivo');
-  const histBefore = await cnt('sales_notifications');
-  x = await owner.call('DELETE', '/admin/sales-channel'); ok(x.status === 200 && !x.data.configured && !x.data.enabled && x.data.channel_id === null, 'canal removido: integração volta a "não configurada"');
-  ok((await cnt('sales_notifications')) === histBefore, 'histórico de envios preservado ao remover o canal');
-  calls = []; const cz = await mkVip(); x = await approve(cz); ok(x.status === 200 && calls.length === 0, 'sem canal: aprovação normal, sem envio');
-  ok((await DB.prepare('SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ?').bind('%SeCrEtToKeN%').first()).n === 0, 'nenhum registro de auditoria contém o token');
-  await owner.call('PUT', '/admin/sales-channel', { channel_id: CH, enabled: true });
+  x = await owner.call('POST', '/admin/sales-channel/test'); ok(x.status === 200 && calls.length === 1, 'teste continua disponível com o envio desativado');
+  calls = []; x = await owner.call('POST', `/admin/sales-channel/resend/${cx}`); ok(x.status === 200 && calls.length === 1 && (await row(cx)).status === 'sent', 'reenvio manual funciona mesmo com o automático desligado (ação explícita do administrador)');
+  x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: HOOK2, enabled: true }); ok(x.status === 200 && x.data.enabled && x.data.last_test === null, 'webhook trocado: novo canal, último teste zerado');
+  calls = []; const cy = await mkVip(); await approve(cy); ok(calls.length === 1 && calls[0].url === `${HOOK2}?wait=true`, 'novas vendas vão para o novo canal');
+  x = await owner.call('DELETE', '/admin/sales-channel'); ok(x.status === 200 && !x.data.configured && !x.data.enabled, 'webhook removido: integração volta a "não configurada"');
+  ok((await DB.prepare('SELECT webhook_url FROM sales_channel_config WHERE id = 1').first()).webhook_url === null, 'URL apagada do banco');
+  calls = []; const cz = await mkVip(); x = await approve(cz); ok(x.status === 200 && calls.length === 0, 'sem webhook: aprovação normal, sem envio');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM audit_logs WHERE details LIKE ? OR details LIKE ?").bind(`%${TOKEN}%`, '%987654321098765432%').first()).n === 0, 'nenhum registro de auditoria contém webhook (ID ou token)');
 
-  console.log('  -- migrações pendentes (0009 e 0010) e health');
-  x = await anon.call('GET', '/health'); ok(x.data.migration_0009 === true && x.data.migration_0010 === true, '/health mostra as migrações 0009 e 0010 aplicadas');
-  DB.raw.exec('ALTER TABLE sales_channel_config DROP COLUMN channel_id');
-  {
-    const upTo9 = ['0001_base', '0002_core', '0003_admin_oauth_sessoes_loja', '0004_tickets_chat', '0005_entregas', '0006_vip_compra', '0007_exclusao_logica', '0008_vip_visual', '0009_canal_vendas'].map((n) => `migrations/${n}.sql`);
-    const env9 = { ...env, DB: makeDB(upTo9) };
-    const hr = await onRequest({ request: new Request('https://upzone.test/api/health'), env: env9, waitUntil: (q) => q }); const hd = await hr.json();
-    ok(hr.status === 200 && hd.ok === true && hd.migration_0009 === true && hd.migration_0010 === false && /0010/.test(hd.hint), '/health avisa que falta a 0010 sem derrubar o site', JSON.stringify(hd));
-    const hr2 = await onRequest({ request: new Request('https://upzone.test/api/health'), env: { ...env, DB: makeDB(upTo9.slice(0, 8)) }, waitUntil: (q) => q }); const hd2 = await hr2.json();
-    ok(hr2.status === 200 && hd2.ok === true && hd2.migration_0009 === false && /0009/.test(hd2.hint), '/health avisa que falta a 0009 sem derrubar o site', JSON.stringify(hd2));
-  }
-  x = await owner.call('GET', '/admin/sales-channel'); ok(x.status === 200 && x.data.available === false && /0010/.test(x.data.hint), 'painel avisa que falta aplicar a migração 0010');
-  x = await owner.call('PUT', '/admin/sales-channel', { channel_id: CH }); ok(x.status === 503 && /0010/.test(x.data.error), 'salvar sem a 0010 informa o que fazer');
-  calls = []; const cm0 = await mkVip(); x = await approve(cm0); ok(x.status === 200 && calls.length === 0 && (await vipRenewals(cm0)) === 1, 'sem a 0010: aprovação e VIP seguem funcionando, sem envio');
-  DB.raw.exec('ALTER TABLE sales_channel_config ADD COLUMN channel_id TEXT');
+  console.log('  -- banco sem a migração 0009');
   DB.raw.exec('ALTER TABLE sales_channel_config RENAME TO sales_channel_config_off; ALTER TABLE sales_notifications RENAME TO sales_notifications_off;');
   x = await owner.call('GET', '/admin/sales-channel'); ok(x.status === 200 && x.data.available === false && /0009/.test(x.data.hint), 'painel avisa que falta aplicar a migração 0009');
-  calls = []; const cm = await mkVip(); x = await approve(cm); ok(x.status === 200 && x.data.status === 'pagamento_aprovado' && calls.length === 0 && (await vipRenewals(cm)) === 1, 'sem a 0009: aprovação e VIP seguem funcionando');
+  x = await owner.call('PUT', '/admin/sales-channel', { webhook_url: HOOK }); ok(x.status === 503 && /0009/.test(x.data.error), 'salvar sem a migração informa o que fazer');
+  calls = []; const cm = await mkVip(); x = await approve(cm); ok(x.status === 200 && x.data.status === 'pagamento_aprovado' && calls.length === 0, 'aprovação e VIP seguem funcionando sem a migração');
+  ok((await DB.prepare("SELECT COUNT(*) n FROM vip_renewals r JOIN orders o ON o.id = r.order_id WHERE o.code = ?").bind(cm).first()).n === 1, 'VIP ativado mesmo sem a migração');
   DB.raw.exec('ALTER TABLE sales_channel_config_off RENAME TO sales_channel_config; ALTER TABLE sales_notifications_off RENAME TO sales_notifications;');
 
-  console.log('  -- migração 0010 sobre um banco que já tinha a 0009 com dados');
-  {
-    const M = makeDB(['migrations/0009_canal_vendas.sql']);
-    M.raw.exec("INSERT INTO sales_channel_config (id, webhook_url, enabled, updated_by, updated_at) VALUES (1, 'https://discord.com/api/webhooks/1/legado', 1, 'admin', '2026-12-01T00:00:00Z')");
-    M.raw.exec("INSERT INTO sales_notifications (order_id, order_code, status, attempts, claimed_at, sent_at, discord_message_id, format, created_at, updated_at) VALUES (7, 'UPZ-OLD', 'sent', 2, 1, '2026-12-01T00:00:00Z', 'm1', 'png', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')");
-    M.raw.exec(fs.readFileSync('migrations/0010_bot_vendas.sql', 'utf8'));
-    const cfg = await M.prepare('SELECT * FROM sales_channel_config WHERE id = 1').first(), ntf = await M.prepare("SELECT * FROM sales_notifications WHERE order_code = 'UPZ-OLD'").first();
-    ok(cfg.channel_id === null && cfg.enabled === 1 && cfg.updated_by === 'admin' && cfg.webhook_url !== null, '0010 só adiciona a coluna: a configuração existente não muda');
-    ok(ntf.status === 'sent' && ntf.attempts === 2 && ntf.discord_message_id === 'm1', '0010 não toca no histórico de envios (sales_notifications)');
-    const full = makeDB(['schema.full.sql']); ok((await full.prepare("SELECT COUNT(*) n FROM pragma_table_info('sales_channel_config') WHERE name = 'channel_id'").first()).n === 1, 'schema.full.sql (banco novo) já inclui a coluna channel_id');
-  }
-
-  delete env.DISCORD_BOT_TOKEN; delete env.DISCORD_GUILD_ID;
   globalThis.fetch = realFetch; RP.setRasterizer(null);
 }
 

@@ -387,6 +387,3 @@ CREATE TABLE IF NOT EXISTS sales_notifications (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sales_notifications_updated ON sales_notifications(updated_at);
-
--- ======== migrations/0010_bot_vendas.sql ========
-ALTER TABLE sales_channel_config ADD COLUMN channel_id TEXT;
