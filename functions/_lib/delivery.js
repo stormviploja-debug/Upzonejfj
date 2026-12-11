@@ -5,6 +5,7 @@ import { actorLabel } from './auth.js';
 import { STATUS, notifyUser } from './shop.js';
 import * as S from './shop.js';
 import * as M from './admin.js';
+import { vipImageUrl } from './vipmedia.js';
 
 // ---------- etapas de entrega mostradas ao cliente (derivadas do status real do pedido) ----------
 export const STAGE = {
@@ -41,15 +42,26 @@ async function vipNames(env, orders) {
   const ids = [...new Set(orders.filter((o) => o.kind === 'vip' && o.vip_plan_id).map((o) => o.vip_plan_id))];
   const names = new Map();
   if (!ids.length) return names;
-  const { results } = await env.DB.prepare(`SELECT id, name, duration_days FROM vip_plans WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
+  // image_key só existe depois da migração 0008: sem ela, o site segue como antes (sem imagem).
+  const hasImg = (await tableCols(env, 'vip_plans')).has('image_key');
+  const { results } = await env.DB.prepare(`SELECT id, name, duration_days${hasImg ? ', image_key' : ''} FROM vip_plans WHERE id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all();
   for (const p of results || []) names.set(p.id, p);
+  if (hasImg) {
+    // A imagem é do VIP (todas as durações de mesmo nome compartilham): se o plano comprado não tem, usa a de outra duração do mesmo nome.
+    const missing = [...new Set((results || []).filter((p) => !p.image_key).map((p) => p.name))];
+    if (missing.length) {
+      const { results: alt } = await env.DB.prepare(`SELECT lower(name) AS n, image_key FROM vip_plans WHERE image_key IS NOT NULL AND lower(name) IN (${missing.map(() => '?').join(',')})`).bind(...missing.map((n) => String(n).toLowerCase())).all();
+      const byName = new Map((alt || []).map((r) => [r.n, r.image_key]));
+      for (const p of results || []) if (!p.image_key) p.image_key = byName.get(String(p.name).toLowerCase()) || null;
+    }
+  }
   return names;
 }
 // Forma pública de um item: o status de cada produto acompanha o status real do pedido.
 function shapeItems(o, items, vip) {
   const stage = stageOf(o);
   const list = o.kind === 'vip'
-    ? [{ id: null, product_id: null, name: `VIP — ${vip.get(o.vip_plan_id)?.name || 'plano'}`, detail: vip.get(o.vip_plan_id) ? `${vip.get(o.vip_plan_id).duration_days * (o.vip_quantity || 1)} dias${(o.vip_quantity || 1) > 1 ? ` (${o.vip_quantity} períodos)` : ''}` : null, unit_cents: o.total_cents, quantity: 1, image_url: null, slug: null }]
+    ? [{ id: null, product_id: null, name: `VIP — ${vip.get(o.vip_plan_id)?.name || 'plano'}`, detail: vip.get(o.vip_plan_id) ? `${vip.get(o.vip_plan_id).duration_days * (o.vip_quantity || 1)} dias${(o.vip_quantity || 1) > 1 ? ` (${o.vip_quantity} períodos)` : ''}` : null, unit_cents: o.total_cents, quantity: 1, image_url: vipImageUrl(vip.get(o.vip_plan_id)?.image_key), slug: null }]
     : items;
   return list.map((i) => ({ id: i.id, product_id: i.product_id, name: i.name, detail: i.detail || null, unit_cents: i.unit_cents, quantity: i.quantity, image_url: i.image_url || null, slug: i.slug || null, stage, stage_label: STAGE[stage] }));
 }
