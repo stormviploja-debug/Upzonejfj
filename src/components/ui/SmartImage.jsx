@@ -5,9 +5,11 @@ import { safeUrl } from '../../lib/safeUrl.js';
 // Mostra a imagem; se não houver URL ou ela falhar, mostra um espaço reservado.
 export default function SmartImage({ src, alt = '', className = '', ratio = 'aspect-video' }) {
   const [failed, setFailed] = useState(false);
-  const url = safeUrl(src);
+  const [retry, setRetry] = useState(false);
+  const base = safeUrl(src);
+  const url = retry && base.startsWith('/api/') ? `${base}${base.includes('?') ? '&' : '?'}r=1` : base;
 
-  useEffect(() => setFailed(false), [url]);
+  useEffect(() => { setFailed(false); setRetry(false); }, [base]);
 
   if (!url || failed) {
     return (
@@ -26,7 +28,7 @@ export default function SmartImage({ src, alt = '', className = '', ratio = 'asp
       src={url}
       alt={alt}
       loading="lazy"
-      onError={() => setFailed(true)}
+      onError={() => (base.startsWith('/api/') && !retry ? setRetry(true) : setFailed(true))}
       className={`${ratio} ${className} w-full object-cover`}
     />
   );

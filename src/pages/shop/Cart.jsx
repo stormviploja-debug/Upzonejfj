@@ -32,7 +32,7 @@ function VipCart({ line }) {
           return (
             <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
               <Card className="fade-in flex h-fit items-center gap-4 !p-4">
-                {plan.image_url ? <img src={plan.image_url} alt="" className="h-20 w-20 shrink-0 rounded-lg object-cover" /> : <span className="grid h-20 w-20 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-brand-600/40 to-amber-400/20 text-amber-300"><Crown className="h-9 w-9" /></span>}
+                {plan.image_url ? <SmartImage src={plan.image_url} alt={plan.name} ratio="aspect-square" className="!w-20 shrink-0 rounded-lg" /> : <span className="grid h-20 w-20 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-brand-600/40 to-amber-400/20 text-amber-300"><Crown className="h-9 w-9" /></span>}
                 <div className="min-w-0 flex-1">
                   <p className="font-display text-lg font-bold text-white">{plan.name}</p>
                   <p className="text-sm text-silver-400">{optName(plan)} · {brl(plan.price_cents)} por período</p>

@@ -41,28 +41,28 @@ function CouponCard({ c, many }) {
   };
 
   return (
-    <div className="relative flex items-center gap-3 overflow-hidden rounded-2xl border border-amber-300/35 bg-gradient-to-r from-ink-800 via-brand-900 to-ink-800 p-3 shadow-[0_10px_34px_rgba(37,99,235,0.22)] sm:gap-4 sm:p-3.5">
-      <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-12 h-32 w-32 rounded-full bg-brand-500/20 blur-2xl" />
-      <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-amber-300/40 bg-ink-950/60 text-amber-200 sm:h-12 sm:w-12">
-        <Gift className="h-5 w-5 sm:h-6 sm:w-6" aria-hidden="true" />
+    <div className="relative flex items-center gap-2.5 overflow-hidden rounded-xl border border-amber-300/35 bg-gradient-to-r from-ink-800 via-brand-900 to-ink-800 p-1.5 pr-2 shadow-[0_6px_22px_rgba(37,99,235,0.2)] sm:gap-3 sm:p-2 sm:pr-2.5">
+      <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-12 h-28 w-28 rounded-full bg-brand-500/20 blur-2xl" />
+      <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-amber-300/40 bg-ink-950/60 text-amber-200 sm:h-10 sm:w-10">
+        <Gift className="h-[18px] w-[18px] sm:h-5 sm:w-5" aria-hidden="true" />
       </span>
       <div className="relative min-w-0 flex-1">
-        <p className="text-xs font-semibold text-amber-200/90">{many ? t('couponMany') : t('couponOne')}</p>
-        <p className="font-display text-lg font-bold leading-tight text-white sm:text-xl">{t('off', { v: discount })}</p>
+        <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-amber-200/90 sm:text-[11px]">{many ? t('couponMany') : t('couponOne')}</p>
+        <p className="truncate font-display text-[15px] font-bold uppercase leading-tight text-white sm:text-lg">{t('off', { v: discount })}</p>
         {state === 'failed' ? (
-          <p className="mt-0.5 text-xs font-semibold leading-snug text-amber-200">{t('copyFail')}: {c.code}</p>
-        ) : details.length > 0 && <p className="mt-0.5 text-xs leading-snug text-silver-300">{details.join(' · ')}</p>}
+          <p className="truncate text-[11px] font-semibold leading-snug text-amber-200">{t('copyFail')}: {c.code}</p>
+        ) : details.length > 0 && <p className="truncate text-[11px] leading-snug text-silver-300">{details.join(' · ')}</p>}
       </div>
       <button
         type="button"
         onClick={copy}
         aria-label={t('copyAria', { code: c.code })}
-        className="tap relative inline-flex shrink-0 items-center gap-2 rounded-xl bg-gradient-to-b from-amber-100 to-amber-300 px-3 py-2 font-display text-base font-bold tracking-wide text-ink-950 shadow-[0_4px_16px_rgba(251,191,36,0.25)] transition hover:brightness-105 active:scale-95 sm:px-4 sm:text-lg"
+        className="tap relative inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-b from-amber-100 to-amber-300 px-2.5 py-1.5 font-display text-sm font-bold tracking-wide text-ink-950 shadow-[0_3px_12px_rgba(251,191,36,0.25)] transition hover:brightness-105 active:scale-95 sm:gap-2 sm:px-3.5 sm:text-base"
       >
         {state === 'copied' ? (
-          <><Check className="pop h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" /><span>{t('copied')}</span></>
+          <><Check className="pop h-4 w-4" aria-hidden="true" /><span>{t('copied')}</span></>
         ) : (
-          <><span>{c.code}</span><Copy className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" /></>
+          <><span>{c.code}</span><Copy className="h-4 w-4" aria-hidden="true" /></>
         )}
       </button>
       <span role="status" aria-live="polite" className="sr-only">{state === 'copied' ? t('copied') : state === 'failed' ? t('copyFail') : ''}</span>

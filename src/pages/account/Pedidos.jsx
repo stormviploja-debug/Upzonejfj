@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Check, CreditCard, FileCheck2, PackageCheck, UploadCloud } from 'lucide-react';
+import { ArrowRight, Check, CreditCard, FileCheck2, Package, PackageCheck, UploadCloud } from 'lucide-react';
+import PageHeader from '../../components/account/PageHeader.jsx';
 import { Async, Badge, Btn, Card, Empty, Msg, statusTone, useAction } from '../../components/kit/Kit.jsx';
 import useAsync from '../../lib/useAsync.js';
 import usePublicSettings from '../../lib/publicSettings.js';
@@ -12,23 +13,25 @@ import PixBox from '../../components/shop/PixBox.jsx';
 export function PedidosLista() {
   const state = useAsync(() => get('/account/purchases'), []);
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold">Compras</h1>
-        <Link to="/conta/entregas" className="tap inline-flex items-center gap-2 rounded-md border border-brand-400/40 px-3 py-2 text-sm font-semibold text-brand-200 hover:bg-brand-500/10"><PackageCheck className="h-4 w-4" />Ver minhas entregas</Link>
-      </div>
+    <div className="space-y-5">
+      <PageHeader icon={Package} title="Compras" subtitle="Todos os seus pedidos, com o andamento de cada item.">
+        <Link to="/conta/entregas" className="tap inline-flex items-center gap-2 rounded-xl border border-brand-400/40 bg-brand-500/10 px-4 text-sm font-semibold text-brand-200 transition hover:border-brand-300 hover:bg-brand-500/20"><PackageCheck className="h-4 w-4" aria-hidden="true" />Ver minhas entregas</Link>
+      </PageHeader>
       <Async state={state}>{(d) => d.purchases.length === 0 ? <Empty>Você ainda não fez compras. <Link to="/loja/catalogo" className="text-brand-300 underline">Ver catálogo</Link></Empty> : (
-        <ul className="space-y-3">{d.purchases.map((o) => (
-          <li key={o.code} className="panel overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-400/10 bg-ink-800/40 px-4 py-3">
-              <div><p className="font-display font-bold">{o.code}{o.kind === 'vip' && ' · VIP'}</p><p className="text-xs text-silver-400">{dt(o.created_at)}</p></div>
-              <div className="flex items-center gap-3"><span className="font-semibold">{brl(o.total_cents)}</span><Badge tone={statusTone(o.status)}>{o.status_label}</Badge></div>
+        <ul className="space-y-4">{d.purchases.map((o) => (
+          <li key={o.code} className="panel overflow-hidden !border-brand-400/25 transition duration-300 hover:!border-brand-400/50">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-brand-400/15 bg-gradient-to-r from-brand-900/50 via-ink-800/60 to-ink-800/40 px-4 py-3.5">
+              <div className="min-w-0">
+                <p className="flex flex-wrap items-center gap-2 font-display text-lg font-extrabold leading-tight text-white">{o.code}{o.kind === 'vip' && <span className="rounded-full border border-amber-300/40 bg-amber-300/10 px-2 py-0.5 font-sans text-[11px] font-bold uppercase tracking-wider text-amber-200">VIP</span>}</p>
+                <p className="text-xs text-silver-400">{dt(o.created_at)}</p>
+              </div>
+              <div className="flex items-center gap-3"><span className="font-display text-xl font-extrabold text-white">{brl(o.total_cents)}</span><Badge tone={statusTone(o.status)}>{o.status_label}</Badge></div>
             </div>
             <ul className="divide-y divide-silver-400/10 px-4">{o.items.map((i, n) => <ItemRow key={`${i.id ?? 'v'}-${n}`} i={i} />)}</ul>
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
-              <Link to={`/conta/pedidos/${o.code}`} className="font-semibold text-brand-300 hover:underline">Ver detalhes da compra →</Link>
-              {o.stage === 'entregue' && <Link to="/conta/entregas" className="font-semibold text-emerald-300 hover:underline">Ver o que recebi →</Link>}
-              {o.stage === 'aguardando_pagamento' && <span className="text-xs text-amber-200">Falta enviar/confirmar o pagamento</span>}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-silver-400/10 bg-ink-900/40 px-4 py-3 text-sm">
+              <Link to={`/conta/pedidos/${o.code}`} className="tap inline-flex items-center gap-1.5 font-semibold text-brand-300 transition hover:text-white">Ver detalhes da compra<ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
+              {o.stage === 'entregue' && <Link to="/conta/entregas" className="tap inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/10 px-3.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/20">Ver o que recebi<ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></Link>}
+              {o.stage === 'aguardando_pagamento' && <span className="rounded-full border border-amber-300/30 bg-amber-300/10 px-3 py-1 text-xs font-semibold text-amber-200">Falta enviar/confirmar o pagamento</span>}
             </div>
           </li>))}</ul>
       )}</Async>

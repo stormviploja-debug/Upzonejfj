@@ -68,7 +68,8 @@ export async function adminRemoveVipImage(request, env, admin, ip) {
 // GET /api/vip/images/<arquivo>: público (a imagem aparece na loja).
 export async function streamVipImage(env, file) {
   const ext = file.split('.').pop();
-  const obj = env.UPLOADS && MIME[ext] ? await env.UPLOADS.get(`vip/${file}`) : null;
+  let obj = null;
+  if (env.UPLOADS && MIME[ext]) obj = (await env.UPLOADS.get(`vip/${file}`)) || (await env.UPLOADS.get(`vip/images/${file}`)); // 2º: nome do formato antigo
   if (!obj) throw new HttpError(404, 'Imagem não encontrada.');
   return new Response(obj.body, { headers: { 'Content-Type': MIME[ext], 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Cache-Control': 'public, max-age=31536000, immutable' } });
 }

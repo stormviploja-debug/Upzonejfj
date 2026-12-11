@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, Check, Crown, History, Lock, ShieldOff, Ticket } from 'lucide-react';
 import { Async, Badge, Btn, Card, Label, Msg, inputCls, statusTone, useAction } from '../../components/kit/Kit.jsx';
 import UserAvatar from '../../components/ui/UserAvatar.jsx';
@@ -48,6 +48,13 @@ export default function Perfil() {
   const [filtro, setFiltro] = useState('todos');
   const compras = useAsync(() => get('/account/purchases'), []);
   const visao = useAsync(() => get('/account/overview'), []);
+  // "Meus benefícios" no menu do topo leva a /conta#beneficios: rola até o bloco depois que ele carregou.
+  const loc = useLocation();
+  useEffect(() => {
+    if (loc.hash !== '#beneficios' || visao.loading) return undefined;
+    const tm = setTimeout(() => document.getElementById('beneficios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+    return () => clearTimeout(tm);
+  }, [loc.hash, loc.key, visao.loading]);
   useEffect(() => { get('/auth/providers').then(setProv).catch(() => {}); }, []);
   useEffect(() => { setName(user?.name || ''); }, [user?.name]);
 
@@ -165,6 +172,7 @@ export default function Perfil() {
         }}</Async>
       </Card>
 
+      <div id="beneficios" className="scroll-mt-24">
       <Card className="space-y-4">
         <div className="flex items-start gap-3">
           <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-brand-500/15 text-brand-300"><Crown className="h-5 w-5" aria-hidden="true" /></span>
@@ -226,6 +234,7 @@ export default function Perfil() {
           )}
         </>))}</Async>
       </Card>
+      </div>
     </div>
   );
 }

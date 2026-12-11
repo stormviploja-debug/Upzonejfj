@@ -30,7 +30,7 @@ export function DeliveryItem({ d, fileUrl }) {
   const Icon = KIND_ICON[d.kind] || Package;
   const href = d.kind === 'link' ? safeUrl(d.content) : '';
   return (
-    <li className="rounded-md border border-emerald-500/30 bg-emerald-500/5 p-3">
+    <li className="rounded-xl border border-emerald-500/30 bg-gradient-to-br from-emerald-500/10 to-emerald-500/[0.03] p-3.5">
       <p className="mb-1.5 flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-emerald-300"><Icon className="h-4 w-4" aria-hidden="true" />{d.kind_label}{d.title && <span className="normal-case tracking-normal text-emerald-100">· {d.title}</span>}</p>
       {d.kind === 'link' && (href && /^https?:/i.test(href)
         ? <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex max-w-full items-center gap-2 break-all rounded-md bg-brand-600 px-3 py-2 text-sm font-semibold text-white hover:bg-brand-500"><ExternalLink className="h-4 w-4 shrink-0" />Abrir link<span className="hidden font-normal opacity-80 sm:inline">· {d.content}</span></a>
@@ -66,8 +66,8 @@ export function DeliveryContent({ deliveries = [], items = [], note, autoNote, f
 // Linha de produto com miniatura, quantidade e status individual.
 export function ItemRow({ i }) {
   return (
-    <li className="flex items-center gap-3 py-2.5">
-      <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md"><SmartImage src={i.image_url} alt="" ratio="aspect-square" /></div>
+    <li className="flex items-center gap-3 py-3">
+      <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-silver-400/15"><SmartImage src={i.image_url} alt="" ratio="aspect-square" /></div>
       <div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-white">{i.name}</p><p className="text-xs text-silver-400">{i.quantity}× · {brl(i.unit_cents)}{i.detail ? ` · ${i.detail}` : ''}</p></div>
       <StageBadge stage={i.stage} label={i.stage_label} />
     </li>

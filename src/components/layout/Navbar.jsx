@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { LogOut, MoreVertical, ShoppingCart, User, X } from 'lucide-react';
+import { Gift, LogOut, MoreVertical, ShoppingCart, User, X } from 'lucide-react';
 import { LogoMark } from '../Logo.jsx';
 import Button from '../ui/Button.jsx';
 import UserAvatar from '../ui/UserAvatar.jsx';
@@ -140,6 +140,17 @@ export default function Navbar() {
                     </NavLink>
                   </li>
                 ))}
+                <li>
+                  <Link
+                    to="/conta#beneficios"
+                    onClick={close}
+                    className="tap flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium text-silver-300 transition-colors hover:bg-white/5 hover:text-white"
+                  >
+                    <span aria-hidden="true" className="h-4 w-1 rounded-full bg-transparent" />
+                    <Gift className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                    {t('myBenefits')}
+                  </Link>
+                </li>
               </ul>
               <div className="mt-2 border-t border-silver-400/10 p-1 pt-3">
                 <Button href={content.settings.discordUrl} className="w-full">{t('joinDiscord')}</Button>

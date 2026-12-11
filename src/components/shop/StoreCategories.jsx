@@ -3,6 +3,7 @@ import { ArrowRight, Check, Crown, Package } from 'lucide-react';
 import { durLabel, optName } from './VipCheckout.jsx';
 import { vipSlug } from '../../lib/vipGroups.js';
 import { brl } from '../../lib/money.js';
+import SmartImage from '../ui/SmartImage.jsx';
 
 // Alternância clara entre as duas categorias da loja. VIP e produtos nunca ficam misturados na mesma listagem.
 export function CategorySwitch({ active, className = '' }) {
@@ -47,7 +48,7 @@ export function VipPlanCard({ group, compact = false }) {
   const benefits = compact ? group.benefits.slice(0, 4) : group.benefits;
   return (
     <article className="fade-in group relative flex flex-col overflow-hidden rounded-2xl border border-brand-400/25 bg-gradient-to-b from-ink-800/95 to-ink-900/95 shadow-lg transition hover:border-amber-300/50 hover:shadow-neon">
-      {group.image_url && <img src={group.image_url} alt={group.name} loading="lazy" className="aspect-[16/9] w-full border-b border-silver-400/10 object-cover" />}
+      {group.image_url && <SmartImage src={group.image_url} alt={group.name} ratio="aspect-[16/9]" className="border-b border-silver-400/10" />}
       <div className="relative border-b border-silver-400/10 bg-gradient-to-br from-brand-700/50 via-brand-900/30 to-transparent p-5">
         <Crown className="absolute right-4 top-4 h-8 w-8 text-amber-300/80" aria-hidden="true" />
         <h3 className="max-w-[80%] font-display text-xl font-bold text-white sm:text-2xl">{group.name}</h3>

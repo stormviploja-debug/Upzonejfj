@@ -141,7 +141,7 @@ export async function onRequest(context) {
     if ((m = id(/^\/avatars\/(\d+)\/((?:up|gg|dc)-[a-f0-9]{8,32}\.(?:jpg|png|webp))$/)) && method === 'GET') return await V.streamAvatar(env, m[1], m[2]);
     if (path === '/shop/products' && method === 'GET') return await S.listProducts(env, url);
     if ((m = id(/^\/shop\/products\/([a-z0-9-]+)$/)) && method === 'GET') return await S.getProduct(env, m[1]);
-    if ((m = id(/^\/vip\/([a-f0-9]{16,32}\.(?:jpg|png|webp))$/)) && method === 'GET') return await VM.streamVipImage(env, m[1]);
+    if ((m = id(/^\/vip\/(?:images\/)?([a-f0-9]{16,32}\.(?:jpg|png|webp))$/)) && method === 'GET') return await VM.streamVipImage(env, m[1]);
     if ((m = id(/^\/pix\/([a-f0-9]{16,32}\.(?:jpg|png|webp))$/)) && method === 'GET') return await PM.streamPixQr(env, m[1]);
     if (path === '/vip/plans' && method === 'GET') {
       const cols = await tableCols(env, 'vip_plans');
@@ -257,7 +257,7 @@ export async function onRequest(context) {
       if ((m = id(/^\/admin\/vip\/subscriptions\/(\d+)\/cancel$/)) && method === 'POST') { const a = await need('vips.gerenciar'); return await M.adminVipCancel(env, a, ip, num(m[1])); }
       if (path === '/admin/vip/group' && method === 'PUT') { const a = await need('vips.gerenciar'); return await M.adminSaveVipGroup(request, env, a, ip); }
       if (path === '/admin/vip/image' && method === 'POST') { const a = await need('vips.gerenciar'); return await VM.adminUploadVipImage(request, env, a, ip); }
-      if (path === '/admin/vip/image' && method === 'DELETE') { const a = await need('vips.gerenciar'); return await VM.adminRemoveVipImage(env, a, ip); }
+      if (path === '/admin/vip/image' && method === 'DELETE') { const a = await need('vips.gerenciar'); return await VM.adminRemoveVipImage(request, env, a, ip); }
       if (path === '/admin/vip/logs' && method === 'DELETE') { const a = await need('vips.gerenciar'); return await M.adminClearVipLogs(env, a, ip); }
       if (path === '/admin/vip/expire' && method === 'POST') { const a = await need('vips.gerenciar'); return await M.adminVipExpireNow(env, a, ip); }
 
