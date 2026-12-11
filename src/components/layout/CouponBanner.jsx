@@ -43,26 +43,26 @@ function CouponCard({ c, many }) {
   return (
     <div className="relative flex items-center gap-2.5 overflow-hidden rounded-xl border border-amber-300/35 bg-gradient-to-r from-ink-800 via-brand-900 to-ink-800 p-1.5 pr-2 shadow-[0_6px_22px_rgba(37,99,235,0.2)] sm:gap-3 sm:p-2 sm:pr-2.5">
       <span aria-hidden="true" className="pointer-events-none absolute -right-10 -top-12 h-28 w-28 rounded-full bg-brand-500/20 blur-2xl" />
-      <span className="relative grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-amber-300/40 bg-ink-950/60 text-amber-200 sm:h-10 sm:w-10">
+      <span className="relative grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-amber-300/40 bg-ink-950/60 text-amber-200 sm:h-10 sm:w-10">
         <Gift className="h-[18px] w-[18px] sm:h-5 sm:w-5" aria-hidden="true" />
       </span>
       <div className="relative min-w-0 flex-1">
         <p className="truncate text-[10px] font-semibold uppercase tracking-wider text-amber-200/90 sm:text-[11px]">{many ? t('couponMany') : t('couponOne')}</p>
         <p className="truncate font-display text-[15px] font-bold uppercase leading-tight text-white sm:text-lg">{t('off', { v: discount })}</p>
         {state === 'failed' ? (
-          <p className="truncate text-[11px] font-semibold leading-snug text-amber-200">{t('copyFail')}: {c.code}</p>
-        ) : details.length > 0 && <p className="truncate text-[11px] leading-snug text-silver-300">{details.join(' · ')}</p>}
+          <p className="break-words text-[11px] font-semibold leading-snug text-amber-200 sm:truncate">{t('copyFail')}: {c.code}</p>
+        ) : details.length > 0 && <p className="break-words text-[11px] leading-snug text-silver-300 sm:truncate">{details.join(' · ')}</p>}
       </div>
       <button
         type="button"
         onClick={copy}
         aria-label={t('copyAria', { code: c.code })}
-        className="tap relative inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-gradient-to-b from-amber-100 to-amber-300 px-2.5 py-1.5 font-display text-sm font-bold tracking-wide text-ink-950 shadow-[0_3px_12px_rgba(251,191,36,0.25)] transition hover:brightness-105 active:scale-95 sm:gap-2 sm:px-3.5 sm:text-base"
+        className="relative inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg bg-gradient-to-b from-amber-100 to-amber-300 px-2 py-1 font-display text-xs font-bold tracking-wide text-ink-950 shadow-[0_3px_12px_rgba(251,191,36,0.25)] transition hover:brightness-105 active:scale-95 sm:min-h-[44px] sm:gap-2 sm:px-3.5 sm:py-1.5 sm:text-base"
       >
         {state === 'copied' ? (
-          <><Check className="pop h-4 w-4" aria-hidden="true" /><span>{t('copied')}</span></>
+          <><Check className="pop h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" /><span>{t('copied')}</span></>
         ) : (
-          <><span>{c.code}</span><Copy className="h-4 w-4" aria-hidden="true" /></>
+          <><span>{c.code}</span><Copy className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" /></>
         )}
       </button>
       <span role="status" aria-live="polite" className="sr-only">{state === 'copied' ? t('copied') : state === 'failed' ? t('copyFail') : ''}</span>

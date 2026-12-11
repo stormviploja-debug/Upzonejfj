@@ -15,7 +15,7 @@ export function PedidosLista() {
   return (
     <div className="space-y-5">
       <PageHeader icon={Package} title="Compras" subtitle="Todos os seus pedidos, com o andamento de cada item.">
-        <Link to="/conta/entregas" className="tap inline-flex items-center gap-2 rounded-xl border border-brand-400/40 bg-brand-500/10 px-4 text-sm font-semibold text-brand-200 transition hover:border-brand-300 hover:bg-brand-500/20"><PackageCheck className="h-4 w-4" aria-hidden="true" />Ver minhas entregas</Link>
+        <Link to="/conta/entregas" className="tap inline-flex w-full items-center justify-center gap-2 rounded-xl border border-brand-400/40 bg-brand-500/10 px-4 text-sm font-semibold text-brand-200 transition hover:border-brand-300 hover:bg-brand-500/20 sm:w-auto"><PackageCheck className="h-4 w-4" aria-hidden="true" />Ver minhas entregas</Link>
       </PageHeader>
       <Async state={state}>{(d) => d.purchases.length === 0 ? <Empty>Você ainda não fez compras. <Link to="/loja/catalogo" className="text-brand-300 underline">Ver catálogo</Link></Empty> : (
         <ul className="space-y-4">{d.purchases.map((o) => (

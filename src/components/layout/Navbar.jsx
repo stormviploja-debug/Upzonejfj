@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { Gift, LogOut, MoreVertical, ShoppingCart, User, X } from 'lucide-react';
+import { Crown, Gift, Home, LayoutGrid, LogOut, MapPin, MessageCircle, MoreVertical, Newspaper, ShoppingCart, Store, User, Users, X } from 'lucide-react';
 import { LogoMark } from '../Logo.jsx';
 import Button from '../ui/Button.jsx';
 import UserAvatar from '../ui/UserAvatar.jsx';
@@ -12,14 +12,14 @@ import { useCountry } from '../../lib/locale.js';
 
 // "k" liga cada item à tradução do cabeçalho; "label" (português) segue sendo usado pelo rodapé.
 export const navLinks = [
-  { to: '/', label: 'Início', k: 'nav.home', end: true },
-  { to: '/mapa', label: 'Mapa', k: 'nav.map' },
-  { to: '/loja', label: 'Loja', k: 'nav.store', end: true },
-  { to: '/loja/catalogo', label: 'Catálogo', k: 'nav.catalog' },
-  { to: '/vip', label: 'VIP', k: 'nav.vip' },
-  { to: '/noticias', label: 'Notícias', k: 'nav.news' },
-  { to: '/equipe', label: 'Equipe', k: 'nav.team' },
-  { to: '/discord', label: 'Discord', k: 'nav.discord' },
+  { to: '/', label: 'Início', k: 'nav.home', end: true, Icon: Home },
+  { to: '/mapa', label: 'Mapa', k: 'nav.map', Icon: MapPin },
+  { to: '/loja', label: 'Loja', k: 'nav.store', end: true, Icon: Store },
+  { to: '/loja/catalogo', label: 'Catálogo', k: 'nav.catalog', Icon: LayoutGrid },
+  { to: '/vip', label: 'VIP', k: 'nav.vip', Icon: Crown },
+  { to: '/noticias', label: 'Notícias', k: 'nav.news', Icon: Newspaper },
+  { to: '/equipe', label: 'Equipe', k: 'nav.team', Icon: Users },
+  { to: '/discord', label: 'Discord', k: 'nav.discord', Icon: MessageCircle },
 ];
 
 const btn =
@@ -134,6 +134,7 @@ export default function Navbar() {
                       {({ isActive }) => (
                         <>
                           <span aria-hidden="true" className={`h-4 w-1 rounded-full transition-colors ${isActive ? 'bg-brand-400 shadow-neon' : 'bg-transparent'}`} />
+                          <l.Icon className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
                           {t(l.k)}
                         </>
                       )}

@@ -11,6 +11,7 @@ import { get } from '../../lib/api.js';
 import { groupPlans, vipSlug } from '../../lib/vipGroups.js';
 import { CategorySwitch } from '../../components/shop/StoreCategories.jsx';
 import SmartImage from '../../components/ui/SmartImage.jsx';
+import ImageZoom from '../../components/ui/ImageZoom.jsx';
 import { brl } from '../../lib/money.js';
 
 // ---------- vitrine: um cartão por VIP, com imagem, nº de opções, preço inicial e botão Detalhes ----------
@@ -57,7 +58,7 @@ function VipDetail({ group }) {
       <Link to="/vip" className="inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-brand-300 hover:text-white"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Todos os planos VIP</Link>
 
       <section className="vip-hero">
-        {group.image_url && <div className="vip-media mb-5"><SmartImage src={group.image_url} alt={group.name} ratio="aspect-[16/10]" className="h-full" /></div>}
+        {group.image_url && <div className="vip-media mb-5"><SmartImage src={group.image_url} alt={group.name} ratio="aspect-[16/10]" className="h-full" /><ImageZoom src={group.image_url} alt={group.name} /></div>}
         <div className="relative">
           <div className="mb-3 flex flex-wrap items-center gap-2 text-sm font-semibold">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/40 bg-amber-300/10 px-3.5 py-1.5 text-amber-200"><Crown className="h-4 w-4" aria-hidden="true" />VIP</span>

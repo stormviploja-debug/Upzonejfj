@@ -7,11 +7,11 @@ export default function PageHeader({ icon: Icon, title, subtitle, children }) {
       <span className="relative grid h-12 w-12 shrink-0 place-items-center rounded-xl border border-amber-300/35 bg-ink-950/60 text-amber-200 shadow-[0_0_22px_rgba(251,191,36,0.12)]">
         <Icon className="h-6 w-6" aria-hidden="true" />
       </span>
-      <div className="relative min-w-0 flex-1">
+      <div className="relative min-w-[12rem] flex-1 basis-[12rem]">
         <h1 className="font-display text-2xl font-extrabold leading-tight text-white">{title}</h1>
         {subtitle && <p className="mt-0.5 text-sm text-silver-300">{subtitle}</p>}
       </div>
-      {children && <div className="relative flex flex-wrap items-center gap-2">{children}</div>}
+      {children && <div className="relative flex w-full flex-wrap items-center gap-2 sm:w-auto">{children}</div>}
     </header>
   );
 }
